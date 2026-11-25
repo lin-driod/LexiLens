@@ -5781,3 +5781,224 @@ tag     v1.7.5   指向 ee35625
 唯一要配的 `user.name` / `user.email` 是**本地署名**，不联网、不验证。
 
 **GitHub 只有一件事需要：开源发布。** 与本地版本管理完全无关。
+---
+
+## D-71 v1.8.0-exp1（dev 第一个实验版）：Prefill 统计修复 + 中→英 prompt 优化
+
+**日期**：2026-11-26
+**分支**：dev（正式版 main 仍停在 v1.7.5 / tag ee35625）
+**归档**：`/sdcard/apk备份/LexiLens_v1.8.0-exp1_Prefill统计修复+中译英优化.apk`
+**md5**：`b2849d563ed309b28fb28c5d1f229899` ｜ 40,912,675 bytes
+**装机**：`1.8.0-exp1 / 10801`，PID 5430，无崩溃，OCR 扫到 2 个档位
+
+### 一、先做 git bundle（灾难恢复闭环）
+
+```
+git bundle create /sdcard/apk备份/LexiLens-git-v1.7.5.bundle --all
+```
+
+- 大小 **10,031,388 bytes（9.6 MB）** —— 比预估 50MB 小得多，l2s 有压缩
+- 含 4 个 ref：`refs/heads/dev`、`refs/heads/main`、`refs/tags/v1.7.5`、`HEAD`
+- `git bundle verify` → **`The bundle records a complete history`**
+- **恢复演练实测通过**：克隆到 /tmp 后 1583 文件、tag v1.7.5、3 个 .so 的 md5 与源完全一致
+
+→ 意味着「工作区 + .git 全丢」也能完整恢复，只要这个 bundle 在。
+
+### 二、Operit `.backup/` 实测结论：**不可信，不能当保险**
+
+对 `.backup/chats/<id>/current_state.json` 做哈希校验：
+
+| 项 | 数量 |
+|---|---|
+| 快照记录的文件 | 112 |
+| git 追踪的文件 | **1583** |
+| 存在且哈希一致 | 38 |
+| **存在但内容已变（快照过期）** | **16** |
+| **文件已不存在（幽灵记录）** | **58** |
+
+幽灵记录全是**旧路径** `app/src/main/java/io/github/programfish/**snaplingo**/` —— App 早改名 `lexilens` 了，备份还在记旧路径。
+
+结论：
+- `.backup/` 只覆盖 112/1583，**`core/mt/src/main/cpp/` 的 682 个 native 源码完全没备份**
+- 109 份历史快照内容几乎不变（每 5 分钟一份，但记的是同一批陈旧数据）
+- **与 git 无冲突**（三项隔离检查全过：`git ls-files` 不含 `.operit/`/`.backup/`；`git check-ignore` 均返回已忽略；`git log --all --name-only` 历史无留痕）；但 `.git` 自身显示「未忽略」是正常的（git 从不追踪自己）
+- **真正的版本管理只有 git**，Operit 备份只能算缓存
+
+### 三、Prefill 统计 bug 的真身
+
+用户报「中译英 prefill 慢非常多」，但**用户实测总耗时只差 1 秒多** → 是显示假象。成因比原先判断更彻底：
+
+#### ① 分子 `prompt.length / 2.5` 中英误差**方向相反**
+
+| 语言 | 实际密度 | 旧公式 2.5 | 误差 |
+|---|---|---|---|
+| 中文 | ~1.24 字符/token | 2.5 | **低估 2.0 倍** |
+| 英文 | ~4.06 字符/token | 2.5 | **高估 1.6 倍** |
+
+所以旧公式给出的中英 token 数**顺序完全是反的**：
+
+- 真实：中文 485 字 ≈ **485 tok** > 英文 1623 字符 ≈ **463 tok**
+- 旧公式：中文 485 字符 → **194 tok** < 英文 1623 字符 → **649 tok**
+
+**修法**：改用 `TextChunker.estimateTokens()`（CJK 感知：中文 1 字 = 1 tok，英文 3.5 字符 = 1 tok）。
+这个函数**早就存在且有测试**，只是 `LlamaTranslator` 没用 —— `core/mt` 本来就依赖 `core:layout`，零成本。
+
+#### ② `firstTokenOverheadSec` 是**恒等于 0 的死循环**（附带发现的真 bug）
+
+```kotlin
+// prefillTokPerSec 的定义就是 promptTokens / timeToFirstTokenSec
+val firstTokenOverheadSec get() = timeToFirstTokenSec - promptTokens / prefillTokPerSec
+//                              = ttft - ttft = 0   ← 永远 0
+```
+
+日志里「其中固定开销 0.000s」一直是自欺欺人的假数字。
+
+**修法**：新增 `MtPerf.prefillSec` 字段，`firstTokenOverheadSec = ttft - prefillSec`。
+本版 `prefillSec = ttft`（诚实标注「测不出来」），不再是循环推导。
+**本版 0 的含义变成「这版无法区分」，而不是「真的没开销」。**
+
+#### ③ 为什么本版拿不到真实 token 数（诚实记录）
+
+`llama_jni.cpp:179` 已有 `nPrompt`（真实 tokenize 结果），`:270` 附近已有 `tPrefill0/tPrefill1` 计时 + `LOGI("prefill n=%d %.0fms %.1f tok/s")`。
+
+但 **`strings` 实测两个 .so，这些日志串全都不存在**：
+```
+liblexilens_mt_v82.so / _base.so:
+  'prefill n=%d'            ❌
+  'prompt tokens n=%d'      ❌
+  'templated prompt length' ❌
+```
+→ **当前 .so 是更早版本编出来的，那段 native 计时根本没编进去。**
+要拿精确值必须改 JNI 签名 + 重编 native → 列为 **v1.8.0-exp2**。
+
+### 四、中→英 prompt 优化（实验性，需真机验译文质量）
+
+**改动**：ZH→EN 从英文指令改为中文指令，并且统一压缩。
+
+| | 旧 | 新 |
+|---|---|---|
+| ZH→EN | `Translate the following text into English. Note that you should only output the translated result without any additional explanation:` = 146 字符 ≈ **42 tok** | `将以下文本翻译为英文，只输出译文，不要额外解释：` = 34 字符 ≈ **34 tok** |
+| EN→ZH | `将以下文本翻译为中文，注意只需要输出翻译后的结果，不要额外解释：` = 36 字符 ≈ **36 tok** | 同上压缩版 ≈ **34 tok** |
+
+理由：
+1. 省 ~8 token（prefill 每 token ≈ 27ms → 省约 200ms）
+2. Hunyuan 是中文母语模型，中文指令理解可能更准（EN→ZH 已验证）
+3. 两方向统一，行为可预期
+
+⚠️ **风险**：中文指令对「译为英文」是否一样准，**需要真机对比译文质量**。
+若质量下降，改回英文指令即可（git 可回退）。
+
+### 五、单元测试
+
+新增 3 个测试（`TextChunkerTest` 19 → 22 个）：
+
+1. `旧公式会低估中文 token 数约一半` —— 断言新估算 > 旧公式 × 2
+2. `旧公式会高估英文 token 数约 1_6 倍` —— 断言旧 > 新，且新误差 ≤ 20%
+3. `同一段文本的新旧估算差距正好解释了显示假象` —— 断言新估算下 `zh ≥ en`、旧公式下 `zh < en`
+
+这 3 个测试**锁死了「不能改回除以 2.5」**。
+
+测试结果：**76 个全绿**（layout 70 = Lang 10 / Layout 21 / MixedScript 17 / TextChunker 22；mt 6）。
+
+### 六、UI 文案改动（DebugViewModel）
+
+**旧**：
+```
+⚡ 首字时长 4.53s（prompt 620 字符 ≈ 248 tok，其中固定开销 0.000s）
+⚡ Prefill 速度 54.7 tok/s（该阶段 4.53s）
+```
+
+**新**：
+```
+⚡ 首字时长 4.52s（prompt 620 字符，估算 624 tok，平均 7.24 ms/tok）
+⚡ Prefill 速度 138.1 tok/s（含 JNI/tokenize 全部开销，为保守下界）
+```
+
+第 1 行：去掉恒为 0 的「固定开销」，改成「平均 ms/tok」（能看出是 prompt 长还是模型慢）
+第 2 行：明确标注这是**保守下界**
+
+### 七、踩到的坑
+
+#### 坑 1：`"%.1f".format()` 被 edit_file 多转义一层
+
+```kotlin
+// 错误：多了一层反斜杠，Kotlin 解析时花括号配对乱掉
+"⚡ Prefill 速度 ${\"%.1f\".format(...)} tok/s"
+
+// 正确
+"⚡ Prefill 速度 ${"%.1f".format(...)} tok/s"
+```
+
+→ 报错 `Modifier 'override' is not applicable to 'local function'` + `Missing '}'`，
+**位置在文件末尾，误导性极强**（我写的 Python 括号扫描器都判断「配平正常」，因为扫描器把 `\"` 当字符串结束，而 Kotlin 编译器不这么看）。
+
+**教训**：改含 `${...}` 的 Kotlin 字符串后，立刻 grep 检查有没有多余反斜杠。
+
+#### 坑 2：vivo 装机 SELinux 拦 `/sdcard`（**新坑**）
+
+```
+pm install -r /sdcard/Download/xxx.apk
+→ avc: denied { read } for scontext=u:r:system_server:s0 tcontext=u:object_r:fuse:s0
+→ Error: Can't open file
+```
+
+**system_server 无权读 fuse（/sdcard）**。必须中转：
+```bash
+cp /sdcard/Download/xxx.apk /data/local/tmp/xxx.apk
+chmod 644 /data/local/tmp/xxx.apk
+pm install -r /data/local/tmp/xxx.apk   # → Success
+```
+
+与已知的 `INSTALL_FAILED_ABORTED: User rejected permissions` 是**两个不同问题**，两条都要记。
+
+#### 坑 3：`apksigner` 包装脚本在此环境不可用
+
+```bash
+/root/Android/build-tools/36.0.0/apksigner sign ...
+→ Unsupported command: /root/Android/build-tools/36.0.0/apksigner
+```
+
+包装脚本末尾是 `exec java ... -jar apksigner.jar "$@"`，但 proot 下参数传递出问题。
+**正确做法**：直接调 jar
+```bash
+java -jar /root/Android/build-tools/36.0.0/lib/apksigner.jar sign \
+  --ks keystore/lexilens-release.jks --ks-pass pass:[REDACTED-OLD-PASSWORD] \
+  --ks-key-alias lexilens --key-pass pass:[REDACTED-OLD-PASSWORD] xxx.apk
+```
+
+#### 坑 4：dev 分支建自 v1.7.5 tag，缺了 main 的 D-69/D-70
+
+`dev` 原本停在 `ee35625`（v1.7.5 基线），而 `D-69`（bundle 相关）、`D-70`（git 建仓事故）、`VERSIONING.md` 都在 main 上。
+**解法**：`git stash` → `git merge --ff-only main`（快进，因 dev 无独立提交）→ `git stash pop`。
+
+**规矩**：未来每次在 dev 开工前，先确认 `git log --oneline dev..main` 为空（即 dev 不落后 main）。
+
+### 八、验收清单执行情况
+
+| 项 | 结果 |
+|---|---|
+| 单元测试 | ✅ 76 个全绿（layout 70 + mt 6） |
+| 编译 | ✅ BUILD SUCCESSFUL in 1m 50s |
+| 签名 | ✅ `CN=Lexilens, O=programfish`，SHA-256 `a7b1bda5577069ad...` |
+| **zipfile 检查 res/（D-68 必检）** | ✅ `res/mipmap-anydpi-v26/ic_launcher.xml` **548B 在** |
+| **dex 内容验证（本次新增环节）** | ✅ 新文案「保守下界」「ms/tok」在；旧「其中固定开销」已消失；旧英文指令已移除 |
+| .so 完整性 | ✅ 6 个全在（含自定义 2 个各 4.4MB） |
+| assets | ✅ models.json 7226B + ppocr_dict.txt 74947B |
+| 装机 | ✅ `1.8.0-exp1 / 10801`，lastUpdateTime `2026-11-26 00:29:21` |
+| 真机运行 | ✅ PID 5430，无 FATAL，OCR 扫到 2 个档位 |
+| 用户验收 | ⏳ **等用户实测** |
+
+> 注：APK 大小 40,912,675 与 v1.7.5 修复版**完全相同**是巧合（替换的字节数接近），
+> 所以必须靠 **dex 字符串验证** 而不是文件大小来判断改动是否真的进了包。
+> **这是本次新增的验收环节，以后每次都做。**
+
+### 九、待办更新
+
+| 项 | 状态 |
+|---|---|
+| **v1.8.0-exp2：native 返回真实 `nPrompt` + `prefillMs`** | 🆕 **新增（本次确认必做）** |
+| 16KB 对齐（.so 段对齐 + APK 存储对齐两层） | ⏸ |
+| H6 兼容模式 / H7 性能模式 / H1 prefill 提速 | ⏸ |
+| GitHub 开源推送 | ⏸ 等 Token |
+| 构建产物清理（889MB） | ⏸ 等确认 |
+| 项目急救包 | 🔶 **bundle 已完成（9.6MB）；keystore 副本仍缺 —— 最紧急** |

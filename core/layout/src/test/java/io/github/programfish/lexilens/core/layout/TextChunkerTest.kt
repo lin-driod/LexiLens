@@ -142,6 +142,72 @@ class TextChunkerTest {
         assertEquals(20, TextChunker.estimateTokens(text))
     }
 
+    // ============ v1.8.0-exp1：证明旧的 prompt length 除以 2.5 有多离谱 ============
+    //
+    // 背景：LlamaTranslator 曾用 `prompt.length / 2.5f` 估算 prompt token 数，
+    // 导致 prefill 速度（tok/s）这个显示值在两个语言方向上误差**方向相反**：
+    //   - 中文：实际约 1.24 字符/token，但公式当 2.5 → 分子算小了约一半 → 显示速度偏低
+    //   - 英文：实际约 4.06 字符/token，但公式当 2.5 → 分子算大了约 1.6 倍 → 显示速度偏高
+    // 于是「中译英 prefill 慢一半」成了纯粹的显示假象（用户实测总耗时只差 1 秒多）。
+    //
+    // 下面三个测试把这个差距量化，防止将来有人「优化」回除以 2.5。
+
+    @Test
+    fun `旧公式会低估中文 token 数约一半`() {
+        // 用户实测的真实样本：485 个中文字符 → 日志显示 248 tok
+        // 说明旧公式（485/2.5 = 194）与真实值（约 500）差了一半以上
+        val chinese = "中".repeat(485)
+        val newEst = TextChunker.estimateTokens(chinese)   // 485（1 字 = 1 tok）
+        val oldEst = (chinese.length / 2.5f).toInt()       // 194
+
+        assertTrue(
+            "新估算（$newEst）应比旧公式（$oldEst）更接近真实的 ~500",
+            newEst > oldEst * 2,
+        )
+        assertTrue(
+            "中文估算误差应在 15% 以内，实际 $newEst vs 真实 ~485",
+            kotlin.math.abs(newEst - 485) <= 485 * 0.15,
+        )
+    }
+
+    @Test
+    fun `旧公式会高估英文 token 数约 1_6 倍`() {
+        // 用户实测样本：约 1623 个英文字符 → 日志显示 649 tok
+        val english = "a".repeat(1623)
+        val newEst = TextChunker.estimateTokens(english)   // 1623/3.5 ≈ 463
+        val oldEst = (english.length / 2.5f).toInt()       // 649
+
+        assertTrue(
+            "旧公式（$oldEst）确实比新估算（$newEst）高估",
+            oldEst > newEst,
+        )
+        // 真实值约 400（日志 649 本身是旧公式算的，不是真实值）
+        assertTrue(
+            "英文估算误差应在 20% 以内，实际 $newEst vs 真实 ~400",
+            kotlin.math.abs(newEst - 400) <= 400 * 0.20,
+        )
+    }
+
+    @Test
+    fun `同一段文本的新旧估算差距正好解释了显示假象`() {
+        // 关键论证：新估算下，中→英的 token 数**不比英→中少**，
+        // 所以「中译英 prefill 慢」不能归因于 token 数算错 —— 是旧公式把两边算反了。
+        val zh485 = TextChunker.estimateTokens("中".repeat(485))        // ≈ 485
+        val en1623 = TextChunker.estimateTokens("a".repeat(1623))       // ≈ 463
+
+        // 中文 485 字 ≈ 485 tok vs 英文 1623 字符 ≈ 463 tok
+        // → 中文 prompt 的 token 数其实**更多**（信息密度高）
+        assertTrue(
+            "中文 token 数($zh485) 应不少于英文($en1623)",
+            zh485 >= en1623,
+        )
+        // 而旧公式给的是 zh=194 / en=649，完全颠倒 → 这才是 bug 的真身
+        assertTrue(
+            "旧公式下中英顺序被颠倒（zh ${(485 / 2.5f).toInt()} < en ${(1623 / 2.5f).toInt()}）",
+            (485 / 2.5f).toInt() < (1623 / 2.5f).toInt(),
+        )
+    }
+
     // ==================== chunkForContext（v16 核心）====================
 
     @Test

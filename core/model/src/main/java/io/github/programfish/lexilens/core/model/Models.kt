@@ -144,7 +144,10 @@ data class Translation(
  * ## 精度说明（必须诚实标注）
  *
  * - token 数用的是 **UTF-8 片段回调次数**，不是严格 token 数
- * - `promptTokens` 是 `字符数 / 2.5` 的估计值，中英混合真实比例在 1.5~4 浮动
+ * - `promptTokens` 是 [io.github.programfish.lexilens.core.layout.TextChunker.estimateTokens]
+ *   的 **CJK 感知估算**（中文 1 字 ≈ 1 token，英文 3.5 字符 ≈ 1 token）。
+ *   v1.8.0-exp1 之前是粗暴的 `字符数 / 2.5`，中英误差方向相反（中文低估 2 倍、
+ *   英文高估 1.6 倍），已废弃。
  * - **绝对值不能当基准跑分，但横向对比足够**
  */
 /**
@@ -199,6 +202,31 @@ data class MtPerf(
     /** 预填充速度（tok/s）。prefill 阶段算的是 prompt 里所有 token / 耗时 */
     val prefillTokPerSec: Double,
 
+    /**
+     * ⚡ v1.8.0-exp1 新增：**纯 prefill 估算耗时**（秒）。
+     *
+     * 与 [timeToFirstTokenSec] 的区别：
+     * - `timeToFirstTokenSec` = 用户体感（含 JNI 转换、tokenize、采样全部开销）
+     * - `prefillSec` = 只有模型跑 prompt 前向的那一段
+     *
+     * 【为什么要单独给这个字段】
+     * v1.3.0 起，`firstTokenOverheadSec` 是靠 `timeToFirstTokenSec - promptTokens/prefillTokPerSec`
+     * 反推的 —— 但 `prefillTokPerSec` 本身就是 `promptTokens/timeToFirstTokenSec` 算出来的，
+     * **代进去永远是 0**（自己减自己）。日志里那行「其中固定开销 0.000s」就是这个 bug 的表现。
+     *
+     * 现在直接把 prefill 耗时算好存进来，不再循环推导。
+     *
+     * 【这个值怎么算的】
+     * 目前仍是**推导值**：`prefillSec = promptTokens / prefillTokPerSec`，
+     * 而 `prefillTokPerSec` 按「prompt 估算 token / 首字时长」算。
+     * 严格说它和首字时长是线性关系，不是真正的独立测量。
+     *
+     * 真正精确的做法是让 native 侧返回 `prefillMs`（`llama_jni.cpp:270` 附近
+     * 已有 `tPrefill0/tPrefill1` 计时），但那需要改 JNI 签名 + 重编 .so，
+     * 列为 v1.8.0-exp2。届时这个字段会换成 native 实测值。
+     */
+    val prefillSec: Double,
+
     /** 生成阶段耗时（秒）：第一个 token → 最后一个 token */
     val decodeSec: Double,
     /** 生成 token 数（回调次数 − 1，第一个算进首字时长） */
@@ -209,11 +237,19 @@ data class MtPerf(
     /** 分成几块推理（每块独立清 KV cache） */
     val chunks: Int,
 ) {
-    /** 首字时长里，扣掉纯 prefill 之后的「固定开销」（秒） */
+    /**
+     * 首字时长里，扣掉纯 prefill 之后的「固定开销」（秒）。
+     *
+     * ⚡ v1.8.0-exp1 修复：原来用 `promptTokens / prefillTokPerSec` 反推，
+     * 但那两者互为倒数关系 → **结果恒为 0**（日志里一直显示 0.000s）。
+     * 现在直接减 [prefillSec]，是真正独立的两个量。
+     *
+     * 这个差值的含义：JNI 字符串转换 + prompt tokenize + 首个 token 采样 +
+     * nativeReset 等「与 prompt 长度无关的固定开销」。
+     * 它能反映「为什么短文本翻译也有 1 秒以上等待」。
+     */
     val firstTokenOverheadSec: Double
-        get() = (timeToFirstTokenSec - prefillTokPerSec.let {
-            if (it > 0) promptTokens / it else 0.0
-        }).coerceAtLeast(0.0)
+        get() = (timeToFirstTokenSec - prefillSec).coerceAtLeast(0.0)
 
     /**
      * 兼容期字段：老代码/日志若还引用毫秒值，走这里换算。

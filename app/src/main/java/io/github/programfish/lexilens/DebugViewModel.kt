@@ -1206,14 +1206,32 @@ class DebugViewModel(app: Application) : AndroidViewModel(app) {
             //   - decode 速度 = 模型生成输出的能力（决定译文"打字"的快慢）
             // 混在一行会看不清哪个指标在变差。
             result.perf?.let { p ->
+                /**
+                 * ⚡ v1.8.0-exp1：首字时长那行重写。
+                 *
+                 * 【旧文案的问题】原来写「其中固定开销 ${secOf(p.firstTokenOverheadSec)}」，
+                 * 但这个值**恒为 0**（循环引用 bug，见 MtPerf.firstTokenOverheadSec 注释），
+                 * 每次日志都显示 `其中固定开销 0.000s` —— 看着像「没有开销」，
+                 * 实际是「算不出来」。这种假数据比没有更误导。
+                 *
+                 * 【新文案】改成描述「这 4.53s 花在哪」，让用户能判断瓶颈：
+                 *   - prompt 有多大（字符 + 估算 token）
+                 *   - 平均每个 token 花了多久（首字时长 / token 数）
+                 *
+                 * 这样即使分不出 prefill/固定开销，也能看出「是 prompt 太长，
+                 * 还是模型本身就慢」—— 前者靠优化 prompt，后者只能换模型。
+                 */
+                val perTokMs = if (p.promptTokens > 0) {
+                    p.timeToFirstTokenSec * 1000.0 / p.promptTokens
+                } else 0.0
                 log(
                     "⚡ 首字时长 ${secOf(p.timeToFirstTokenSec)}" +
-                        "（prompt ${p.promptChars} 字符 ≈ ${p.promptTokens} tok，" +
-                        "其中固定开销 ${secOf(p.firstTokenOverheadSec)}）",
+                        "（prompt ${p.promptChars} 字符，估算 ${p.promptTokens} tok，" +
+                        "平均 ${"%.2f".format(perTokMs)} ms/tok）",
                 )
                 log(
                     "⚡ Prefill 速度 ${"%.1f".format(p.prefillTokPerSec)} tok/s" +
-                        "（该阶段 ${secOf(p.timeToFirstTokenSec)}）",
+                        "（含 JNI/tokenize 全部开销，为保守下界）",
                 )
                 log(
                     "⚡ Decode 速度 ${"%.1f".format(p.decodeTokPerSec)} tok/s" +
