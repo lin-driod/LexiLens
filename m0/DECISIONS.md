@@ -5649,3 +5649,135 @@ rm -rf app/build/intermediates/{packaged_res,merged-not-compiled-resources,merge
 - App 启动正常（PID 15710），UI 完整，翻译页正常显示
 - **待用户确认：桌面图标是否恢复到正常大小**（vivo 桌面可能有残留缓存，
   如还小就把图标拖走再拖回，或重启桌面）
+
+---
+
+## D-70 v1.7.5：启用 git 版本管理 + 双轨开发
+
+日期：2026-11-25
+
+### 一、决策
+
+用户确认：
+1. **从 v1.7.5 起启用双轨开发**，v1.7.5 是第一个**正式版**
+2. **`.so` 入库**（18MB，换「clone 下来直接能跑」）
+3. `main` = 正式版稳定轨，`dev` = 实验版
+
+### 二、为什么之前没有 git 是个大问题
+
+v1.7.2 决策失败要回退时，**只能逐行手工改 5 个文件**：
+
+```
+删除 ModelRoot.kt
+ModelStore 构造回退成 filesDir
+StoreViewModel 回退
+DebugViewModel.init 回退
+ModelLocator.setup 回退成单参数
+appModelsDir -> appFilesDir
+字典 fallback 回退
+3 处 scan() 传参恢复
+```
+
+过程中 Python 脚本改文件留下过**重复的 `}` 和 4 行缺 `import ` 前缀的损坏 import**，
+每个都要单独排查。如果当时有 git，这就是一条 `git checkout` 的事。
+
+### 三、⚠️ 建仓过程中的重大事故（必须记录）
+
+#### 事故 1：`.gitignore` 的 `*/build` 不匹配两层目录
+
+原配置：
+
+```gitignore
+/build
+*/build
+```
+
+`git add -A` 后**拟提交 3950 个文件**，其中包含了 `core/mt/build/` 的全部中间产物
+（`out.aar` 18MB、各种 `.so` 副本）。
+
+**根因**：git 的 `*` **不跨 `/`**，`*/build` 只能匹配 `app/build` 这一层，
+匹配不到 `core/mt/build`（两层）。
+
+**修法**：改成 `**/build`（`**` 才跨层级）。
+验证方法：`git check-ignore -v core/mt/build/`。
+
+#### 事故 2：删 `.l2s.tmp_obj_*` 把 git 对象删了（最严重）
+
+这个工作区跑在 **proot + l2s**（overlay 文件系统变体）上。
+
+`git count-objects` 报了一堆 `garbage found: .git/objects/00/.l2s.tmp_obj_8MdrwH0001`，
+我判断为「写入残留垃圾」，于是执行：
+
+```bash
+find .git -name '.l2s.tmp_obj_*' -type f -delete    # ❌ 灾难性操作
+```
+
+**这些根本不是垃圾，是真实 git 对象的 l2s 层表示。** 删完之后：
+
+```
+fatal: bad object HEAD
+error: unable to mmap .git/objects/00/89cccd...: No such file or directory
+```
+
+**仓库彻底损坏。** 而且接着跑 `git gc` 雪上加霜（它试图读这些已消失的对象）。
+
+**恢复方法**：
+
+```bash
+rm -rf .git
+# 源码完全没受影响（工作区文件在另一层）
+git init -b main
+git config user.name / user.email
+git add -A
+git commit
+git tag -a v1.7.5
+git branch dev
+```
+
+**关键**：重建后**不要跑 gc**，并设置 `git config gc.auto 0`。
+
+### 四、教训（四条）
+
+1. **`*` 在 .gitignore 里不跨层级，`**` 才跨。** 对于 `模块/build` 这种两层结构，
+   必须写 `**/build`。提交前一定要用 `git diff --cached --name-only` 核对文件数和清单。
+
+2. **看到「不认识的文件名」先查，别删。** `.l2s.tmp_obj_*` 这种名字看起来像临时文件，
+   实际是 proot 文件系统的**真实数据承载**。删它等于删数据。
+   **正确做法：先 `git fsck` / `git log` 验证仓库能否工作，能工作就别管。**
+
+3. **`git gc` 在这个环境是有害的**，不是「优化」。已写入 `gc.auto 0`。
+
+4. **源码和 .git 是两层，救得回来。** 这次能 10 分钟重建，是因为工作区文件没被删。
+   如果当初删的是 `.git` 之外的源码，就没有这个退路了。
+
+### 五、最终状态
+
+```
+main    ee35625  v1.7.5 稳定基线  ← 正式版
+        4fdd486  新增 VERSIONING.md
+dev     ee35625  v1.7.5 稳定基线  ← 实验场（等第一个实验）
+
+tag     v1.7.5   指向 ee35625
+
+.git 体积：51MB（含 18MB .so + 26MB llama.cpp 源码）
+入库文件：1582 个
+配置：gc.auto = 0（防 l2s 事故）
+```
+
+### 六、双轨规则（详见 VERSIONING.md）
+
+| 轨道 | 分支 | 版本号 | 用途 |
+|---|---|---|---|
+| 正式版 | `main` | `1.7.5` → `1.7.6` | 稳定，已验收 |
+| 实验版 | `dev` | `1.8.0-exp1` | 激进验证，坏了也没事 |
+
+**不搞双 APK**（模型要下两份 880MB），只在真需要 A/B 时临时打 `.beta` 包。
+
+### 七、顺手澄清：git 不需要 GitHub 账号
+
+用户问「这个 Git 需要我的 GitHub 账号吗」。
+
+**不需要。** git 是完全本地的工具，已确认环境有 `git 2.43.0`。
+唯一要配的 `user.name` / `user.email` 是**本地署名**，不联网、不验证。
+
+**GitHub 只有一件事需要：开源发布。** 与本地版本管理完全无关。
