@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  应用名 —— ⚡ v1.2 从「Lexilens 验证」改成正式名「Lexilens」
+
+  "验证"两个字是开发期的临时标记（提醒自己装的是 debug 包）。
+  正式发版不该带它 —— 用户在桌面、最近任务、设置的应用列表里都会看到这个名字，
+  「Lexilens 验证」很像一个测试工具而不是产品。
+-->
+<resources>
+    <string name="app_name">LexiLens</string>
+</resources>

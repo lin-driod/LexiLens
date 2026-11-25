@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Lexilens 启动主题 —— ⚡ v1.2 F7
+
+  ## 改动原因（不只是"加个启动页"）
+
+  原配置是：
+  ```
+  <item name="android:statusBarColor">#1A1A1A</item>
+  <item name="android:navigationBarColor">#1A1A1A</item>
+  <item name="android:windowBackground">#121212</item>
+  ```
+  这是 "NoActionBar" 模板的黑色默认值 —— 但 Lexilens 的默认主题是**浅色**（跟随系统）。
+  结果就是：**每次冷启动都先闪一下纯黑，再跳成浅色界面**。
+  用户看到的是"屏幕黑了一下"，很像崩溃前兆。这是 v1.0 以来一直存在的观感 bug。
+
+  现在统一改成 #F2F9FF（与图标背景、品牌浅底色一致），启动体验连贯。
+
+  ## Android 12+ 的系统启动画面
+
+  `windowSplashScreenBackground` / `windowSplashScreenAnimatedIcon`
+  是 **Android 12（API 31）引入的系统原生属性**，不需要引入
+  `androidx.core:core-splashscreen` 依赖（那个库只是把 12 以下的设备也做得一样）。
+
+  所以：
+  - Android 12+ ：系统自动显示「浅蓝底 + 书图标」
+  - Android 11- ：回落到 `windowBackground` 纯色（图标不会显示，但不会闪黑）
+
+  ⚠️ `statusBarColor` / `navigationBarColor` 在 targetSdk 35 上**已被忽略**
+  （edge-to-edge 强制开启）。保留它们只是为了 Android 11 及以下的设备还有效，
+  不要以为它们在 15 上起作用 —— 真正的状态栏图标明暗由
+  `MainActivity.onCreate` 里的 `insetsController.isAppearanceLightStatusBars` 控制。
+-->
+
+<resources>
+    <!--
+      ⚡ v1.7.5：拆成 Base + 两个版本变体。
+
+      ## 为什么（Lint NewApi error）
+
+      `windowSplashScreenBackground` / `windowSplashScreenAnimatedIcon` 是
+      **API 31 才引入**的属性。原来直接放在 `values/themes.xml` 里，
+      Lint 报了两个 error：
+
+      > android:windowSplashScreenBackground requires API level 31 (current min is 26)
+
+      ## 为什么不能只加 tools:targetApi="31" 糊过去
+
+      Lint 文档原话：
+
+      > If you are deliberately setting android: attributes in style definitions,
+      > make sure you place this in a values-vNN folder **in order to avoid
+      > running into runtime conflicts on certain devices where manufacturers
+      > have added custom attributes whose ids conflict with the new ones on
+      > later platforms**.
+
+      长期在 Android 生态里浸过的都见过这个坑：某些定制 ROM 在 API 31 之前
+      就用了同样的 attr id 做自己的东西，直接把新属性写进 `values/` 会在那些机器上
+      读到意料之外的值。**放 values-v31/ 是唯一安全做法。**
+
+      ## 为什么用 Base 继承而不是复制粘贴
+
+      如果 `values-v31/themes.xml` 里重写完整 style，那 3 个公共 item（statusBar 等）
+      就要维护两份，改一个忘一个。用 `Theme.Lexilens.Base` 承上启下，
+      公共部分只写一次。
+
+      资源限定符的选择是**整个 style 替换**，不是 item 合并 —— 这点很容易记错。
+    -->
+    <style name="Theme.Lexilens.Base" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#F2F9FF</item>
+        <item name="android:navigationBarColor">#F2F9FF</item>
+        <item name="android:windowBackground">#F2F9FF</item>
+    </style>
+
+    <!-- Android 11 及以下：只有纯色背景，图标不显示（不会闪黑，这就够了） -->
+    <style name="Theme.Lexilens" parent="Theme.Lexilens.Base" />
+</resources>

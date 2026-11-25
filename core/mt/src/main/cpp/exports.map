@@ -1,0 +1,23 @@
+/*
+ * liblexilens_mt.so 的导出符号白名单 —— ⚡ v1.6.0
+ *
+ * ## 为什么必须有这个文件
+ *
+ * 不加 version script 时，链接器会把所有全局符号都导出，包括：
+ *   - `getauxval`（从 builtins 带进来）→ **会覆盖系统 bionic 的同名符号**，
+ *     导致 init_have_lse_atomics 调用到错误实现，dlopen 期 SIGSEGV
+ *   - 几千个 libc++ 内部符号 → 增加符号冲突面
+ *
+ * 只导出 JNI 需要的 4 个入口，其余全部 local。
+ * 实测：加了这个文件后 getauxval 不再出现在动态符号表，
+ *      init_have_lse_atomics 正确地走系统 `__bionic_getauxval`。
+ */
+{
+  global:
+    Java_io_github_programfish_lexilens_core_mt_LlamaJni_nativeLoad;
+    Java_io_github_programfish_lexilens_core_mt_LlamaJni_nativeFree;
+    Java_io_github_programfish_lexilens_core_mt_LlamaJni_nativeTranslate;
+    Java_io_github_programfish_lexilens_core_mt_LlamaJni_nativeReset;
+  local:
+    *;
+};

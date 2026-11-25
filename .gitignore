@@ -1,0 +1,38 @@
+# ===== 构建产物 =====
+/build
+**/build
+/captures
+.externalNativeBuild
+.cxx
+# ⚡ v1.6.1：native 手工编译的中间目录（各 22MB，可随时重新生成）
+build-native/
+build-native-v82/
+
+# ===== Gradle / Kotlin =====
+.gradle
+.kotlin
+gradle-app.setting
+local.properties
+
+# ===== IDE =====
+*.iml
+*.hprof
+.idea/
+.DS_Store
+
+# ===== ⚡ 签名凭据（绝不提交）=====
+keystore/keystore.properties
+*.jks
+*.keystore
+
+# ===== Operit / 工作区私有 =====
+.operit/
+
+# ===== 历史备份 / 草稿 =====
+.backup/
+tools/aapt2/
+
+# ===== ⚡ v1.7.5：设计文档改为**入库** =====
+
+# ===== 日志 =====
+*.log

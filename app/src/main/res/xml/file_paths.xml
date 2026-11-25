@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  FileProvider 路径声明
+
+  用途：系统相机 App 需要往我们 App 的私有目录写照片，
+        但 Android 7.0 (API 24) 起禁止用 file:// 跨进程传文件，
+        必须走 content:// + FileProvider。
+
+   所以这里把 filesDir 下的 photos/ 子目录对外暴露给相机。
+   对外 URI 形如：content://io.github.programfish.lexilens.fileprovider/photos/xxx.jpg
+-->
+<paths>
+    <!-- filesDir/photos/ → 相机拍的原图落盘处 -->
+    <files-path
+        name="photos"
+        path="photos/" />
+</paths>

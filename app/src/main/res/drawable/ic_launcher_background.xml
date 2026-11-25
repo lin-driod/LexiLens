@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  自适应图标背景层 —— ⚡ v1.2 F7 / v1.3.2 改色
+  纯色 #8FC5F3（天蓝）。
+  ## v1.3.2 为什么从 #88C0F0 改成 #8FC5F3
+  这一版把图标源换成「成品图」，实测它的底色是**带纵向渐变的蓝**
+  （顶部 #8EC4F0 → 底部 #8DDCEB），不是单一 #88C0F0。
+  前景层现在已铺满整张画布（四角白用邻近蓝底回填），
+  理论上看不到背景层；但万一某些 ROM 对前景层做了额外缩放，
+  背景层会从边缘露出来 —— 用**实测中间值 #8FC5F3** 才能和前景层无缝。
+  ## 为什么用纯色而不是渐变
+  1. 自适应图标会被系统裁成圆形/方圆形/水滴形等各种形状，
+     渐变在裁切后容易出现"色带断层"；
+  2. 小尺寸下渐变几乎看不出，纯色反而更干净。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#84C6EA"
+        android:pathData="M0,0h108v108h-108z" />
+</vector>

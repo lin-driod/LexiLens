@@ -1,0 +1,225 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Lint 配置 —— ⚡ v1.7.5 建立
+
+  ## 这份文件的定位
+
+  **不是用来「让 Lint 闭嘴」的。** 只有三类会进这里：
+
+  1. **Lint 误报**（判据不适用的场景，如给用户看的路径文案）
+  2. **有意为之的设计决策**（如只支持 arm64）
+  3. **已知但当前不该动的事项**（如依赖版本升级，风险 > 收益）
+
+  任何**真问题**都必须修代码，不许往这里加。
+
+  ## 为什么不直接用 baseline
+
+  `lint-baseline.xml` 是「把当前所有问题拍照存证」，以后新问题才报警。
+  它的问题是：**拍照时把警告和真 bug 混在一起**，而且以后没人回头看。
+
+  手写 lint.xml 每条都带理由，相当于把「为什么这个警告不算问题」
+  写进代码库 —— 新人（或未来的自己）看得到上下文，不会盲目清理。
+-->
+<lint>
+
+    <!--
+      ## 一、依赖/工具版本落后
+
+      warning 内容：core-ktx 1.13.1 → 1.16.0，lifecycle 2.8.7 → 2.9.4，
+      kotlin 2.3.10 → 2.4.21，onnxruntime 1.21.1 → 1.32.0，
+      okhttp 4.12.0 → 5.5.1，coroutines 1.10.0 → 1.11.0，
+      serialization 1.7.3 → 1.13.0，Gradle 9.1.0 → 9.9.2，
+      compileSdk 35 → 36，targetSdk 35 → 36
+
+      ### 为什么现在不升
+
+      **onnxruntime 1.21.1 → 1.32.0 是最大风险项。**
+      这个 App 的 OCR 全靠它跑 PP-OCRv6 的 det/rec 模型。ORT 大版本升级
+      有过 API 行为变更（SessionOptions、intra-op 线程策略），而且
+      1.21 → 1.32 跨了 11 个小版本。**升级必须重新做 OCR 精度和速度回归**，
+      不是改个数字就能过的。
+
+      **okhttp 4.x → 5.x 是 major 升级。** 模型商店的下载器（多源降级、
+      断点续传、SHA256 校验）都建在 4.x 的 API 上。
+
+      **kotlin 2.3 → 2.4 会改 Compose 编译器行为。** 需要全量 UI 回归。
+
+      **compileSdk/targetSdk 35 → 36** 牵涉 edge-to-edge 强制开启等
+      系统行为变更，对一个「拍照取字」这种对 insets 敏感的 App 风险不小。
+
+      ### 什么时候升
+
+      等 GitHub 开源后有真实用户反馈了再逐个评估。现在升级纯属自找麻烦 ——
+      **每次升级都要配一轮完整回归（140 个单测 + 真机 5 场景 OCR +
+      翻译质量抽检），成本远大于「版本号好看」的收益。**
+
+      这条 lint 配置只是把「我知道有新版，我是故意不升」写进代码库。
+    -->
+    <issue id="GradleDependency" severity="ignore" />
+    <issue id="NewerVersionAvailable" severity="ignore" />
+    <issue id="AndroidGradlePluginVersion" severity="ignore" />
+    <issue id="OldTargetApi" severity="ignore" />
+
+    <!--
+      ## 二、只支持 arm64-v8a（有意为之）
+
+      warning：Missing x86_64 ABI support for ChromeOS
+
+      ### 为什么不加 x86
+
+      核心依赖 `liblexilens_mt_base.so` / `liblexilens_mt_v82.so` 是用
+      `tools/build_native.sh` 手工交叉编译 llama.cpp 得到的 —— 只编了 arm64。
+      要支持 x86_64 得再编两份 .so，APK 体积 +9MB，而**目标用户是手机**。
+
+      真要支持 ChromeOS，那得单独出一个 flavor。现在不值得。
+    -->
+    <issue id="ChromeOsAbiSupport" severity="ignore" />
+
+    <!--
+      ## 三、native 库不是 16KB 对齐（已知，需要重编 native）
+
+      warning：The native library arm64-v8a/liblexilens_mt_base.so is not 16 KB aligned
+
+      ### 这是什么
+
+      Android 15 起，部分新设备（Pixel 9 系列、部分天玑 9400 机型）开始用
+      **16KB 内存页**。加载 4KB 对齐的 .so 会失败。
+
+      ### 为什么现在不改
+
+      修法是在 `build_native.sh` 里给 ld 加 `-Wl,-z,max-page-size=16384`，
+      然后**重新编译 llama.cpp** —— 这是 10+ 分钟的操作，且要重新验证
+      STQ1_0 量化内核在 16KB 页下没崩。
+
+      ### 风险窗口
+
+      在 16KB 页设备上安装本 App，加载翻译模型会失败。
+      **当前所有主流国产机（含本机 vivo）都是 4KB 页**，所以暂时不影响。
+      但要记进待办：等换机或有人反馈「模型加载失败」时优先看这条。
+    -->
+    <issue id="Aligned16KB" severity="ignore" />
+
+    <!--
+      ## 四、图标相关的「设计规范」提示
+
+      warning：
+      - `IconLauncherShape`：launcher 图标不应该填满整个方形
+      - `IconDuplicates`：ic_launcher 和 ic_launcher_round 内容相同
+      - `IconMissingDensityFolder`：缺少 drawable-hdpi/mdpi/xhdpi
+
+      ### 为什么忽略
+
+      **IconLauncherShape** —— Lint 引用的是 Material Design 的「独特轮廓」建议
+      （不要用实心方块）。但本项目图标是**刻意做成一本书的形状**，
+      背景是填满的蓝色圆角方块 —— 这是 adaptive icon 的标准做法
+      （foreground 有内容、background 是纯色）。Lint 这句针对的是
+      **老式单一 drawable 图标**（那种确实不该填满）。
+
+      **IconDuplicates** —— 已在本版删掉 5 个密度的 `ic_launcher_round.webp`
+      和 `mipmap-anydpi-v26/ic_launcher_round.xml`（minSdk=26 后 roundIcon
+      机制彻底冗余）。剩下的 `mipmap-anydpi/ic_launcher.xml` 是唯一的，
+      没有重复。这条应该不会再报 —— 留着以防将来有其它 maskable 变体。
+
+      **IconMissingDensityFolder** —— 说的是 `drawable-*` 密度目录。
+      本项目 bitmap 资源只有两个：
+      - `ic_launcher_foreground_png.png` 放在 `drawable-nodpi`（1932×1932 单一尺寸，
+        用 `<bitmap>` 按比例缩放，**nodpi 就是让系统不要按密度选**）
+      - `ic_splash_logo.png` 放在 `drawable-xxhdpi`（唯一用到的场景是 1080p+ 屏）
+
+      两者都是**故意单档**，补 hdpi/mdpi 只会让 APK 变大而无视觉收益。
+    -->
+    <issue id="IconLauncherShape" severity="ignore" />
+    <issue id="IconDuplicates" severity="ignore" />
+    <issue id="IconMissingDensityFolder" severity="ignore" />
+
+    <!--
+      ## 五、allowBackup 的 dataExtractionRules
+
+      warning：android:allowBackup is deprecated from Android 12... Consider
+               adding android:dataExtractionRules
+
+      ### 为什么不需要
+
+      `allowBackup="false"` —— **我们根本不允许备份**。既然备份被全面禁用，
+      还配一个「备份哪些文件」的规则文件就是自相矛盾。
+
+      Lint 只是按「你用了 allowBackup 属性」就提示，没考虑值是 false 的情况。
+      （原模板生成的 `backup_rules.xml` / `data_extraction_rules.xml`
+      两个文件也已在 v1.7.5 删掉，因为它们从未被 manifest 引用。）
+    -->
+    <issue id="DataExtractionRules" severity="ignore" />
+
+    <!--
+      ## 六、同一个 ic_launcher 既有 .xml 又有 .webp
+
+      warning：The following images appear both as density independent .xml files
+               and as bitmap files: mipmap-anydpi/ic_launcher.xml,
+               mipmap-hdpi/ic_launcher.webp
+
+      ### 这两组文件根本不是「重复」，而是两个不同的东西
+
+      | 文件 | 类型 | 谁在用 |
+      |---|---|---|
+      | `mipmap-anydpi/ic_launcher.xml` | **adaptive icon** | Android 8.0+ 的启动器（99% 场景） |
+      | `mipmap-*/ic_launcher.webp` | **legacy 位图** | 少数第三方启动器 / 图标包 / 系统「应用信息」页 |
+
+      adaptive icon 是**三层结构**（background + foreground + monochrome），
+      由系统负责遮罩和动效；webp 是**已合成的平面图**。两者内容上就不同 ——
+      webp 是「蓝底 + 白环 + 书」合成好的成品，xml 是「蓝底 / 白环书 / 单色」三层。
+
+      ### 为什么 webp 不能删
+
+      删了以后，在**不认 adaptive icon 的启动器**上会显示成系统默认的绿色机器人。
+      而 Android 8.0 之前的设备我们又不支持（minSdk=26），所以理论上 26+ 设备
+      全都有 adaptive icon 支持 —— 但实际上：
+
+      1. 部分国产 ROM 的「应用管理」列表会直接读 `mipmap/ic_launcher` 的位图
+      2. 用户装第三方图标包（如 Nova Launcher + 图标包）时，包内解析可能走 legacy 路径
+      3. `dumpsys package` 等调试工具读的是 legacy 条目
+
+      这 5 个 webp 一共 **12KB**，留着换兼容性，很划算。
+
+      ### Lint 为什么会报
+
+      Lint 的判据是「同名资源既是 xml 又是 bitmap = 大概是做状态选择器时写重了」。
+      这个判据适用于 `drawable/` 里的 selector 场景，但 launcher icon 是
+      Android 官方文档明确要求「adaptive + legacy 双份」的例外。
+
+      https://developer.android.com/develop/ui/views/launch/icon_design_adaptive
+    -->
+    <issue id="IconXmlAndPng" severity="ignore" />
+
+    <!--
+      ## 七、mipmap-anydpi-v26 的 v26 限定符「冗余」
+
+      warning（如果报）：This folder configuration (v26) is unnecessary;
+      minSdkVersion is 26. Merge all the resources in this folder into mipmap-anydpi.
+
+      ### 为什么故意保留 -v26 后缀
+
+      **v1.7.5 曾经真的按这条建议把目录改名成 mipmap-anydpi，结果图标炸了。**
+
+      事故经过（D-68 有完整记录）：
+      - 改名后增量构建，AGP 的资源合并任务没有识别「目录改名」这个变化
+      - 旧的 `mipmap-anydpi-v26/` 在中间产物里被清成空目录
+      - 新的 `mipmap-anydpi/` 完全没被处理
+      - 结果 APK 里 adaptive icon（548 字节的 xml）整个丢失
+      - 桌面只剩 1~4KB 的 legacy webp 兜底 → 图标内容被遮罩压小
+      - 用户报告：「图标出了很严重的 bug，又被缩的太小了」
+
+      清掉 intermediates 全量重建后恢复。但**增量构建是常态**（90% 的构建
+      都带缓存），不能指望每次都 clean。
+
+      所以把目录名改回 `mipmap-anydpi-v26`（这是 v1.2.0 以来一直工作的状态），
+      并忽略这条警告。v26 后缀的唯一代价是 Lint 觉得它多余 —— 而它恰好是
+      我们的「安全牌」。
+
+      ### 教训
+
+      **「资源目录改名/删除」这类结构性变更，改完必须验证 APK 内容**
+      （zipfile 列一遍 res/），不能只看 BUILD SUCCESSFUL。
+      编译器对「文件内容变化」很敏感，对「文件没了」反而容易漏。
+    -->
+    <issue id="ObsoleteSdkInt" severity="ignore" />
+
+</lint>

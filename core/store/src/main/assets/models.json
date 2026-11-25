@@ -1,0 +1,240 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-11-19",
+  "ocr": [
+    {
+      "id": "ocr-small",
+      "name": "PP-OCRv6 small",
+      "description": "识别准确率最高，M0 实测 5 场景 25/25 行 100% 召回。推荐。",
+      "recommended": true,
+      "files": [
+        {
+          "role": "det",
+          "targetName": "det_inference.onnx",
+          "size": 9880512,
+          "sha256": "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e",
+          "sources": [
+            {
+              "type": "modelscope",
+              "owner": "PaddlePaddle",
+              "repo": "PP-OCRv6_small_det_onnx",
+              "file": "inference.onnx"
+            },
+            {
+              "type": "modelers",
+              "owner": "PaddlePaddle",
+              "repo": "PP-OCRv6_small_det_onnx",
+              "file": "inference.onnx"
+            }
+          ]
+        },
+        {
+          "role": "rec",
+          "targetName": "rec_inference.onnx",
+          "size": 21159378,
+          "sha256": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+          "sources": [
+            {
+              "type": "modelscope",
+              "owner": "PaddlePaddle",
+              "repo": "PP-OCRv6_small_rec_onnx",
+              "file": "inference.onnx"
+            },
+            {
+              "type": "modelers",
+              "owner": "PaddlePaddle",
+              "repo": "PP-OCRv6_small_rec_onnx",
+              "file": "inference.onnx"
+            }
+          ]
+        },
+        {
+          "role": "dict",
+          "targetName": "dict.txt",
+          "size": 74947,
+          "sha256": "",
+          "_note": "PP-OCRv6 small 的字符表（18708 项），中英大字表。模型输出 18710 类 = 18708 字典 + blank + 空格。",
+          "sources": [
+            {
+              "type": "assets",
+              "asset": "ppocr_dict.txt"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ocr-tiny",
+      "name": "PP-OCRv6 tiny",
+      "description": "体积仅 6MB，速度快，适合低配机或对速度要求高的场景。",
+      "recommended": false,
+      "files": [
+        {
+          "role": "det",
+          "targetName": "det_inference.onnx",
+          "size": 1780590,
+          "sha256": "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8",
+          "sources": [
+            {
+              "type": "modelers",
+              "owner": "PaddlePaddle",
+              "repo": "PP-OCRv6_tiny_det_onnx",
+              "file": "inference.onnx"
+            },
+            {
+              "type": "modelscope",
+              "owner": "PaddlePaddle",
+              "repo": "PP-OCRv6_tiny_det_onnx",
+              "file": "inference.onnx"
+            }
+          ]
+        },
+        {
+          "role": "rec",
+          "targetName": "rec_inference.onnx",
+          "size": 4462639,
+          "sha256": "9ef676d6ed3c88256a2d92c640c44f25b0c40947e111b14b8be8f594091563e6",
+          "sources": [
+            {
+              "type": "modelers",
+              "owner": "PaddlePaddle",
+              "repo": "PP-OCRv6_tiny_rec_onnx",
+              "file": "inference.onnx"
+            },
+            {
+              "type": "modelscope",
+              "owner": "PaddlePaddle",
+              "repo": "PP-OCRv6_tiny_rec_onnx",
+              "file": "inference.onnx"
+            }
+          ]
+        },
+        {
+          "role": "dict",
+          "targetName": "dict.txt",
+          "size": 27156,
+          "sha256": "",
+          "_note": "PP-OCRv6 tiny 的专属字符表（6904 项），从 PP-OCRv6_tiny_rec_onnx/inference.yml 的 character_dict 提取。模型输出 6906 类 = 6904 字典 + blank + 空格。",
+          "sources": [
+            {
+              "type": "assets",
+              "asset": "ppocr_tiny_dict.txt"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "mt": [
+    {
+      "id": "mt-hy2-1.25bit",
+      "name": "Hy-MT2-1.8B 1.25bit",
+      "description": "440MB，腾讯 STQ 三值量化。内存峰值仅 573MB，8GB 机型首推。需要 STQ1_0 内核支持（已内置）。",
+      "recommended": true,
+      "minRamGb": 6,
+      "files": [
+        {
+          "role": "model",
+          "targetName": "model.gguf",
+          "size": 461860800,
+          "sha256": "cc497fe8f033b52b3b8b00a7669e9661435432f9d4cd43f7ed24400c01507a93",
+          "sources": [
+            {
+              "type": "hfmirror",
+              "owner": "tencent",
+              "repo": "Hy-MT2-1.8B-1.25Bit-GGUF",
+              "file": "Hy-MT2-1.8B-1.25Bit.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mt-hy2-q4km",
+      "name": "Hy-MT2-1.8B Q4_K_M",
+      "description": "1080MB，标准 4bit 量化。质量略高于 1.25bit，但内存占用更大。",
+      "recommended": false,
+      "minRamGb": 8,
+      "files": [
+        {
+          "role": "model",
+          "targetName": "model.gguf",
+          "size": 1133080448,
+          "sha256": "dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699",
+          "sources": [
+            {
+              "type": "modelscope",
+              "owner": "Tencent-Hunyuan",
+              "repo": "Hy-MT2-1.8B-GGUF",
+              "file": "Hy-MT2-1.8B-Q4_K_M.gguf"
+            },
+            {
+              "type": "hfmirror",
+              "owner": "tencent",
+              "repo": "Hy-MT2-1.8B-GGUF",
+              "file": "Hy-MT2-1.8B-Q4_K_M.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mt-hy2-q6k",
+      "name": "Hy-MT2-1.8B Q6_K",
+      "description": "1406MB，6bit 量化。质量接近原始，但 8GB 机型可能有内存压力。",
+      "recommended": false,
+      "minRamGb": 10,
+      "files": [
+        {
+          "role": "model",
+          "targetName": "model.gguf",
+          "size": 1474785120,
+          "sha256": "d98fe604dec1f28f58f80d7d560f7177e584d3b8e5835862687660e5ff97cb40",
+          "sources": [
+            {
+              "type": "modelscope",
+              "owner": "Tencent-Hunyuan",
+              "repo": "Hy-MT2-1.8B-GGUF",
+              "file": "Hy-MT2-1.8B-Q6_K.gguf"
+            },
+            {
+              "type": "hfmirror",
+              "owner": "tencent",
+              "repo": "Hy-MT2-1.8B-GGUF",
+              "file": "Hy-MT2-1.8B-Q6_K.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mt-hy2-q8",
+      "name": "Hy-MT2-1.8B Q8_0",
+      "description": "1820MB，8bit 量化，质量最高。建议 12GB 以上机型。",
+      "recommended": false,
+      "minRamGb": 12,
+      "files": [
+        {
+          "role": "model",
+          "targetName": "model.gguf",
+          "size": 1908528192,
+          "sha256": "5c3fe0b1408a5ceb0143184ef247b11b579c525f4b02b060e6c851bb76fef1a4",
+          "sources": [
+            {
+              "type": "modelscope",
+              "owner": "Tencent-Hunyuan",
+              "repo": "Hy-MT2-1.8B-GGUF",
+              "file": "Hy-MT2-1.8B-Q8_0.gguf"
+            },
+            {
+              "type": "hfmirror",
+              "owner": "tencent",
+              "repo": "Hy-MT2-1.8B-GGUF",
+              "file": "Hy-MT2-1.8B-Q8_0.gguf"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

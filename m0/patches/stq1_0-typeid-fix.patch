@@ -1,0 +1,14 @@
+diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
+index 09ce8f995..832893558 100644
+--- a/ggml/include/ggml.h
++++ b/ggml/include/ggml.h
+@@ -429,8 +429,8 @@ extern "C" {
+         GGML_TYPE_MXFP4   = 39, // MXFP4 (1 block)
+         GGML_TYPE_NVFP4   = 40, // NVFP4 (4 blocks, E4M3 scale)
+         GGML_TYPE_Q1_0    = 41,
+-        GGML_TYPE_Q2_0    = 42,
+-        GGML_TYPE_STQ1_0  = 43,
++        GGML_TYPE_STQ1_0  = 42, // matches tencent/Hy-MT2-1.8B-1.25Bit GGUF on-disk id
++        GGML_TYPE_Q2_0    = 43,
+         GGML_TYPE_COUNT   = 44,
+     };

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12+（API 31）的系统启动画面。
+
+  ## 为什么单独一个文件
+
+  `windowSplashScreenBackground` / `windowSplashScreenAnimatedIcon` 是 API 31
+  才有的属性。放在 `values/` 会让 Lint 报 NewApi error，更重要的是**真的会出事**：
+  某些定制 ROM 在低版本就占用了同样的 attr id，直接写进去会读到错误的值。
+  Lint 文档明确要求这类属性必须放 `values-vNN/`。
+
+  ## 为什么继承 Theme.Lexilens.Base
+
+  资源限定符命中时是**整个 style 替换**（不是 item 合并）。所以 v31 版本必须
+  自己重新声明所有 item —— 除了这两个启动画面属性，还要把公共的
+  statusBarColor / navigationBarColor / windowBackground 带上。
+
+  用 Base 继承就不用抄那 3 行，改公共部分时只动 `values/themes.xml` 一处。
+
+  ## 启动画面三段式（Android 12 起）
+
+  1. **系统启动画面**：纯色 #84C6EA 底 + 居中 ic_splash_logo（这个文件负责）
+  2. **窗口背景**：#F2F9FF（Base 里的 windowBackground）
+  3. **Compose 首帧**：正常 UI
+
+  颜色 #84C6EA 是实测图标底色（v1.3.3 用 `analyze_icon_ready.py` 采样的），
+  和桌面图标、启动图标三者一致，启动时颜色不会跳。
+-->
+<resources>
+    <style name="Theme.Lexilens" parent="Theme.Lexilens.Base">
+        <item name="android:windowSplashScreenBackground">#84C6EA</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+    </style>
+</resources>

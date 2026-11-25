@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  单色图标层（Android 13+ 主题图标） —— ⚡ v1.2 F7
+
+  系统会拿这一层，按用户壁纸/主题色重新上色。
+  所以这一层必须是**纯剪影**（只有形状，没有颜色语义）。
+
+  ## 为什么是"整本书 + 内容"全白，而不是只留轮廓
+
+  主题图标渲染时会把这个 alpha 通道整体染色。如果做成"只有外框线的空心书"，
+  染出来就是一只空框，页内容（方块字/细线/箭头）全消失 —— 主题图标就成了
+  一个无意义的方块。所以保留**实心填充**，让内部负形（书页里的图案）
+  通过 alpha 的洞来表现。
+
+  生成方式：原图所有不透明像素 → 纯白（m2/tools/make_launcher_icon.py 第 ⑤ 步）。
+-->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:src="@drawable/ic_launcher_monochrome_png"
+    android:gravity="center" />

@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- ⚡ 模型商店下载必需 -->
+    <!-- 缺了它 OkHttp 会抛 SecurityException: Permission denied
+         (missing INTERNET permission?)，表现为"全部下载源失败"。
+         这是个普通权限，安装了就自动授予，无需运行时申请。 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 判断下载前是否有足够空间 + 网络状态时用 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- 验证 APK 需要读 SD 卡上的模型文件 -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+
+    <!--
+      ⚡ v1.7.5：新增 `<queries>` —— 修 Lint 的 QueryPermissionsNeeded。
+
+      ## 为什么必须加（这是真 bug，不是警告）
+
+      `ModelLocator.requestStoragePermission()` 里有这行：
+
+      ```kotlin
+      val canHandleApp = appIntent.resolveActivity(context.packageManager) != null
+      ```
+
+      Android 11（API 30）起引入了**软件包可见性**限制：默认情况下
+      `resolveActivity()` 只能看到「本 App」和「系统隐式允许的少量类型」，
+      **其它 App 和大部分系统 Activity 一律返回 null**。
+
+      后果很隐蔽 —— 注意上面那行代码的语义：
+
+      > `resolveActivity() == null` → 走 `globalIntent`（全局页）
+
+      也就是说，在 Android 11+ 上如果**不声明 queries**，`canHandleApp` 永远是 false，
+      系统就退化成「只能跳全局页」，永远进不了「直接定位到本 App」那个页面。
+      而权限本身还能申请到（全局页也能授权），所以**功能看起来正常**，
+      只是用户每次都要在列表里自己找 LexiLens —— 属于体验降级而非崩溃，
+      这种 bug 最难被发现。
+
+      ## 为什么写这两个 action
+
+      `<queries>` 是白名单机制，必须精确列出「我可能要去 resolve 的 intent」。
+      这里就要这两个 Settings action（见上面代码里的两个 Intent）。
+
+      ## 注意：`<queries>` 是 manifest 级的，不能放在 `<application>` 里面
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION" />
+        </intent>
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:largeHeap="true"
+        android:requestLegacyExternalStorage="true"
+        android:supportsRtl="true"
+        android:usesCleartextTraffic="false"
+        android:theme="@style/Theme.Lexilens">
+
+        <!--
+          ⚡ v1.7.5：去掉 `android:roundIcon`。
+
+          那是 Android 7.1（API 25）Pixel 启动器的机制 —— 当时 adaptive icon
+          还没普及，Google 给 Pixel 桌面单独加了一个「圆形图标」属性。
+          minSdk=26 意味着所有能装这个 App 的设备都已支持 adaptive icon，
+          `roundIcon` 指向的文件**永远不会被使用**。
+
+          ⚡ v1.7.5：去掉 activity 上的 `android:label="LexiLens"`。
+
+          activity 没写 label 时会继承 application 的，两者一模一样。
+          现在统一用 `@string/app_name`，改名只改一处。
+        -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Lexilens">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- ⚡ v37：FileProvider —— 给系统相机 App 一个可写的位置。
+             	System 相机拍完要把照片写回来，但 API 24+ 禁止 file:// 跨进程，
+             	必须经过 content:// 授权，否则相机会报 "无法保存照片"。 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+    </application>
+
+</manifest>

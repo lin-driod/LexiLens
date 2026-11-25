@@ -1,0 +1,63 @@
+[
+  {
+    "case": "A_纯中文菜单",
+    "raw_lines": [
+      "绿园餐厅",
+      "招牌菜推荐",
+      "营业时间：早上九点至晚上十点",
+      "红烧牛肉面………38元",
+      "宫保鸡丁…………42元",
+      "麻婆豆腐………28元",
+      "温馨提示：如需发票请提前告知"
+    ],
+    "paras": [
+      "绿园餐厅",
+      "招牌菜推荐营业时间：早上九点至晚上十点",
+      "红烧牛肉面………38元宫保鸡丁…………42元麻婆豆腐………28元温馨提示：如需发票请提前告知"
+    ],
+    "src": "zh",
+    "dst": "en",
+    "translation": "Green Garden Restaurant  \nRecommended Dishes  \nOpening Hours: 9 a.m. to 10 p.m.  \nBraised Beef Noodles………38 yuan  \nKung Pao Chicken………42 yuan    \nMapo Tofu………28 yuan  \nNote: Please provide an invoice in advance if you require one.",
+    "ocr_ms": 481.32546059787273,
+    "mt_ms": 6945.1599242165685,
+    "total_ms": 7480.450692586601
+  },
+  {
+    "case": "B_中英混排招牌",
+    "raw_lines": [
+      "WELCOME 欢迎光临",
+      "Free Wi-Fi 免费无线网络",
+      "紧急出口 EMERGENCY EXIT",
+      "营业时间 OPEN 09:00 - 22:00",
+      "禁止吸烟 NO SMOKING"
+    ],
+    "paras": [
+      "WELCOME 欢迎光临Free Wi-Fi 免费无线网络",
+      "紧急出口 EMERGENCY EXIT营业时间 OPEN 09:00 - 22:00禁止吸烟 NO SMOKING"
+    ],
+    "src": "en",
+    "dst": "zh",
+    "translation": "欢迎光临免费Wi-Fi 免费无线网络\n紧急出口 营业时间 09:00 - 22:00 禁止吸烟 禁止吸烟",
+    "ocr_ms": 438.54061514139175,
+    "mt_ms": 4533.18246267736,
+    "total_ms": 4971.972615458071
+  },
+  {
+    "case": "D_倾斜拍摄菜单",
+    "raw_lines": [
+      "Menu 菜单",
+      "Black Pepper Beef 黑椒牛柳 ￥48",
+      "Sweet and Sour Pork 糖醋里脊 ￥42",
+      "Steamed Fish 清蒸鱼 ￥68"
+    ],
+    "paras": [
+      "Menu 菜单Black Pepper Beef 黑椒牛柳 ￥48 Sweet and Sour Pork 糖醋里脊 ￥42 Steamed Fish 清蒸鱼 ￥68"
+    ],
+    "src": "en",
+    "dst": "zh",
+    "translation": "菜单 菜单 黑椒牛柳 ￥48 糖醋里脊 ￥42 清蒸鱼 ￥68",
+    "ocr_ms": 248.91353864222765,
+    "mt_ms": 4257.060692645609,
+    "total_ms": 4506.2076933681965
+  }
+]
