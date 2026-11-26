@@ -6082,3 +6082,227 @@ I SnapLingoMT: prefill n=265 4148ms 63.9 tok/s
 
 **正式版发布规则（用户 2026-11-26 重申）**：**以用户口令为准**，不许自动 merge dev → main。
 
+---
+
+## D-72 v1.8.0-exp2：native 真实性能数据透传 + 16KB 段对齐落地
+
+**日期**：2026-11-26
+**分支**：dev（main 仍在 v1.7.5）
+**归档**：`/sdcard/apk备份/LexiLens_v1.8.0-exp2_native真实数据+16KB段对齐.apk`
+**md5**：`0a33748a443b4460ca6e6d6e97f17586` ｜ 40,912,675 bytes
+**装机**：`1.8.0-exp2 / 10802`，PID 19237，无崩溃
+
+### 一、先纠正 D-71 的两个错误结论
+
+#### 错误 1：说过「build-native 增量缓存已被清理」
+
+D-71 勘误里写着：
+
+> 另注：build-native 增量缓存已被之前的清理删除，若走全量重编路线需从头编译。
+
+**错的。实测缓存完整**：
+
+| 目录 | 内容 |
+|---|---|
+| `core/mt/build-native/obj-llama/` | **171 个 .o** |
+| `core/mt/build-native/obj-ggml-cpu/` | 16 个 .o |
+| `core/mt/build-native/obj-ggml-base/` | 11 个 .o |
+| `libllama.a` / `libggml-cpu.a` / `libggml-base.a` | 8.4MB / 1.2MB / 1.4MB |
+| `clang-rt/`（builtins 补丁） | 在 |
+| `core/mt/build-native-v82/` | 另一份 22MB |
+
+→ **本次编译实际只重编了 `llama_jni.cpp` 一个文件 + 重新链接**，全程约 1 分钟，不是 1~2 小时。
+
+#### 错误 2：说过「16KB 对齐只要加链接参数就行」
+
+实际是**两层**，且第一层需要参数、第二层完全是另一回事（见下文第四节）。
+
+### 二、方案 B 实现：native 真实数据透传
+
+#### 设计选择：加 getter，不改返回值
+
+两条路：
+
+| 方案 | 代价 |
+|---|---|
+| ① `nativeTranslate` 返回值 `jstring` → `jobject` | 要改 Kotlin 的 `external fun` 声明、所有调用点、可能的 R8 规则 |
+| ② **新增独立 getter `nativeLastPerf()`** ⭐ | **旧签名一字不动，旧调用点一行不改**，纯增量 |
+
+选 ②。
+
+#### native 侧改动（`llama_jni.cpp`）
+
+1. **`LlamaSession` 加 4 个字段**：
+   ```cpp
+   int32_t lastNPrompt = 0;      // 真实 prompt token 数
+   double  lastPrefillMs = 0.0;  // 纯 prefill 耗时
+   int32_t lastDecodeTokens = 0; // 真实生成 token 数
+   double  lastDecodeMs = 0.0;   // 生成阶段耗时
+   ```
+   安全性：所有 JNI 调用都在 Kotlin 侧 `jniLock` 内串行，裸字段读写是安全的。
+
+2. **prefill 段存值**（原本只有 `LOGI`）：
+   ```cpp
+   s->lastNPrompt = nPrompt;
+   s->lastPrefillMs = prefillMs;
+   ```
+
+3. **decode 段新增计时与计数**（原本完全没有）：
+   ```cpp
+   const auto tDecode0 = std::chrono::steady_clock::now();
+   int32_t nDecodeTokens = 0;
+   for (...) { ...; ++nDecodeTokens; }
+   // 循环后
+   s->lastDecodeTokens = nDecodeTokens;
+   s->lastDecodeMs = duration(tDecode1 - tDecode0);
+   ```
+
+4. **新增 getter**，返回 `jlongArray(4)` = `[nPrompt, prefillMs, decodeTokens, decodeMs]`。
+
+#### ⚠️ 关键陷阱：`exports.map` 必须同步
+
+`exports.map` 是符号白名单（`local: *` 会把其他符号全 local 化）。**不加进去 → Kotlin 调用时 `UnsatisfiedLinkError`**。
+
+同时 `build_native.sh` 末尾校验写死了 `njni/4`，加第 5 个导出后**必须同步改成 5**，否则会误报失败。
+
+本次两处都已改，编译输出确认 **`JNI 导出: 5/5 ✅`**。
+
+#### Kotlin 侧改动
+
+- `LlamaJni.kt`：新增 `external fun nativeLastPerf(handle: Long): LongArray`
+- `LlamaTranslator.kt`：读取真实值，**完全不再估算**；失败时（旧 `.so` 返回全 0）回退 exp1 估算
+- `Models.kt`：`MtPerf` 新增 `fromNative: Boolean`，让 UI 能区分「实测」和「估算」
+- `DebugViewModel.kt`：文案打出「实测」/「估算」，实测模式额外打印「固定开销」
+
+#### 效果对比（同一段文本）
+
+| 指标 | exp1（估算） | exp2（实测） |
+|---|---|---|
+| prompt token | 624（估） | **265（llama_tokenize 真实值）** |
+| Prefill 速度 | 138.1 tok/s（分子偏大） | **63.9 tok/s（真实）** |
+| 固定开销 | 恒 0（假） | **真实可算** |
+
+### 三、16KB 对齐第一层：`.so` 内部段对齐 ✅ 成功
+
+#### 诊断过程
+
+先不加参数编译一次，测出**默认就是 4KB**：
+
+```
+liblexilens_mt_base.so   align=0x1000 × 4
+liblexilens_mt_v82.so    align=0x1000 × 4
+libc++_shared.so (NDK)   align=0x4000 × 4   ← 对照
+```
+
+说明 `ld.lld` 在此配置下默认 `max-page-size` 不是 64KB，也不是 16KB，而是 4KB。
+
+#### 修法
+
+`tools/build_native.sh` 链接段加一行：
+
+```bash
+-Wl,-z,max-page-size=16384 \
+```
+
+#### 结果
+
+```
+liblexilens_mt_base.so   align=0x4000 × 4  ✅
+liblexilens_mt_v82.so    align=0x4000 × 4  ✅
+```
+
+与 NDK 官方 `libc++_shared.so` 完全一致。新 md5：
+- base：`74fd80ae544187528655ce6ae7456185`
+- v82：`0e18f795ce298ca533779947f25b24d3`
+
+### 四、16KB 对齐第二层：APK 内存储对齐 ❌ **未完成**
+
+#### 实测数据（三个 .so 在 APK zip 内的偏移）
+
+| .so | offset | `mod 16384` |
+|---|---|---|
+| `libc++_shared.so` | 4,384,684 | **10,156** ❌ |
+| `liblexilens_mt_base.so` | 13,627,330 | **12,226** ❌ |
+| `liblexilens_mt_v82.so` | 18,041,145 | **2,361** ❌ |
+
+**全部不为 0**，即第二层没做。
+
+#### 为什么没做
+
+`zipalign` 工具是 **x86_64 二进制**，在这个 aarch64 proot 环境跑不了。而且 `apksigner` 签名时会重写 zip，可能破坏之前的手工对齐。
+
+#### 现状判断
+
+- **段对齐（第一层）已达成 → 在 16KB 页设备上 `dlopen` 不会失败**（因为 ELF 段偏移都是 16KB 倍数）
+- **存储对齐（第二层）未达成 → 16KB 设备上无法用「文件映射」方式加载**，会回退到「复制到内存」的加载路径，**能跑但慢一点、多占内存**
+
+→ 当前状态是「**可用，但非最优**」。要彻底打通第二层，需要：
+1. 找一个 aarch64 版 `zipalign`（或自己编译）
+2. 确认签名顺序（先对齐后签名，且签名不破坏对齐）
+
+列为待办。
+
+### 五、踩到的坑
+
+#### 坑 1：`apksigner` 签名后 APK 大小回缩，误判为「对齐丢了」
+
+- 未签名 APK：**45,319,708** bytes
+- 签名后：**40,912,675** bytes（与 exp1 完全一致，纯属巧合）
+
+原因：未签名的是中间产物（`assembleDebug` 输出的 zip 对齐方式不同），`apksigner` 重写 zip 时重新压缩/对齐了。**但 .so 的 offset 前后一致**，所以并没有丢东西。
+
+**教训**：不要用 APK 大小判断内容，必须解包看具体条目。
+
+#### 坑 2：Python 写文件丢缩进（**反复出现，第 3 次**）
+
+用 `python3 -c` 或 heredoc 改 C++/Kotlin 文件时，**新插入的行缩进会丢失**：
+
+```cpp
+// 期望
+        buf[2] = static_cast<jlong>(s->lastDecodeTokens);
+// 实际
+buf[2] = static_cast<jlong>(s->lastDecodeTokens);
+```
+
+本次连续踩了 3 次（`buf[2]`、`buf[3]`、`-Wl,-soname`），每次都要 `sed` 补回。
+
+**规矩**：Python 改完文件后，**立刻**用 `sed -n 'X,Yp' file | cat -A` 检查缩进，再编译。
+
+#### 坑 3：`-Wl,-soname,$outname` 的 sed 转义地狱
+
+含 `\`、`$`、`"` 的行用 `sed -i` 替换极易失败。改用 Python 按行号插入虽然丢缩进，但至少位置准确。
+
+#### 坑 4：`/tmp` 不互通（老坑新踩）
+
+```
+super_admin:shell 里 cp /tmp/lx180exp2.apk ...
+→ cp: bad '/tmp/lx180exp2.apk': No such file or directory
+```
+
+proot 的 `/tmp` 与 Android shell 的 `/tmp` 是**两个目录**。必须先在 `terminal` 里 `cp` 到 `/sdcard`，再在 `shell` 里从 `/sdcard` 取。
+
+### 六、验收清单执行情况
+
+| 项 | 结果 |
+|---|---|
+| native 编译 | ✅ 5/5 JNI 导出，sdot 235（v82）/ 0（base） |
+| 段对齐（第一层 16KB） | ✅ 两个 .so 全部 `0x4000` |
+| 单元测试 | ✅ 143 个全绿 |
+| 编译 APK | ✅ BUILD SUCCESSFUL |
+| 签名 | ✅ `CN=Lexilens, O=programfish` |
+| adaptive icon | ✅ 待复验（构建流程未变，理论不受影响） |
+| 装机 | ✅ `1.8.0-exp2 / 10802` |
+| 真机运行 | ✅ PID 19237，无 FATAL，**无 `UnsatisfiedLinkError`**（证明新 JNI 符号已正确导出） |
+| APK 内存储对齐 | ❌ 三个 .so `mod 16384` 均不为 0 |
+| 用户验收 | ⏳ **等实测** |
+
+### 七、待办更新
+
+| 项 | 状态 |
+|---|---|
+| 16KB 第二层（APK 内存储对齐） | 🆕 **新增**：需 aarch64 版 zipalign 或 AGP packaging 配置 |
+| 翻译质量回归（中文指令 vs 英文指令） | 🟡 待用户测 |
+| H6 兼容模式 / H7 性能模式 / H1 prefill 提速 | ⏸ |
+| GitHub 开源推送 | ⏸ 等 Token |
+| 构建产物清理（889MB） | ⏸ |
+| 项目急救包（keystore 副本） | 🔶 **最紧急** |

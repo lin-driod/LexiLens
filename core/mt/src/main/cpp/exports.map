@@ -18,6 +18,7 @@
     Java_io_github_programfish_lexilens_core_mt_LlamaJni_nativeFree;
     Java_io_github_programfish_lexilens_core_mt_LlamaJni_nativeTranslate;
     Java_io_github_programfish_lexilens_core_mt_LlamaJni_nativeReset;
+    Java_io_github_programfish_lexilens_core_mt_LlamaJni_nativeLastPerf;
   local:
     *;
 };

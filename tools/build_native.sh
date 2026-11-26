@@ -332,6 +332,7 @@ build_one() {
   "$CLANGXX" "${COMMON_FLAGS[@]}" \
     -nostdlib -shared -fuse-ld=lld \
     -Wl,--build-id=sha1 \
+    -Wl,-z,max-page-size=16384 \
     -Wl,-soname,$outname \
     -Wl,--version-script="$SRC_DIR/exports.map" \
     -o "$outdir/$outname" \
@@ -358,7 +359,7 @@ build_one() {
   echo "  内核 sdot 指令数: $sdot  $([ "$sdot" -gt 0 ] && echo '（DOTPROD 已启用）' || echo '（标量回退）')"
   local njni
   njni=$(/usr/lib/llvm-18/bin/llvm-nm -D --defined-only "$so" 2>/dev/null | grep -c 'Java_io_github_programfish_lexilens_core_mt_LlamaJni_')
-  echo "  JNI 导出: $njni/4 $([ "$njni" = "4" ] && echo '✅' || echo '❌')"
+  echo "  JNI 导出: $njni/5 $([ "$njni" = "5" ] && echo '✅' || echo '❌')"
 }
 
 # ---------------- 执行 ----------------

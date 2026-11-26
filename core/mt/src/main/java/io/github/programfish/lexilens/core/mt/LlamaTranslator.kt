@@ -363,50 +363,81 @@ class LlamaTranslator(
             val ttftSec = timeToFirstTokenNs / 1_000_000_000.0
             val decodeTokens = tokenCount - 1     // 第一个 token 的时间算进首字时长
             /**
-             * ⚡ v1.8.0-exp1：prefill 耗时——**本版如实标注为「无法分离」**。
+             * ⚡ v1.8.0-exp2：**读取 native 的真实数据**（不再估算）。
              *
-             * 【历史 bug（已修）】
-             * v1.3.0 的 `firstTokenOverheadSec` 是：
-             *   `timeToFirstTokenSec - promptTokens / prefillTokPerSec`
-             * 但 `prefillTokPerSec` 的定义就是 `promptTokens / timeToFirstTokenSec`，
-             * 代入后 = `ttft - ttft` = **恒等于 0**。
-             * 日志里那行「其中固定开销 0.000s」一直是个自欺欺人的假数字。
+             * 【上一版（exp1）的问题】
+             * exp1 用 `TextChunker.estimateTokens()` 改进估算，虽然中英误差方向
+             * 不再相反，但仍是估算 —— 用真实值对比，1466 字符的 prompt 实际
+             * 只有 265 个 token，估算却给 624，**误差仍有 2.35 倍**。
+             * 根因：聊天模板里有特殊 token，它们各占 1 个 token，
+             * 但按字符数算会被严重夸大。
              *
-             * 【本版的诚实做法】
-             * 不假装能分离。`prefillSec = ttft`，于是 `firstTokenOverhead = 0`
-             * ——但这次 0 的含义是「**这版测不出来**」，而不是「真的没有开销」。
+             * 【本版做法】
+             * native 侧本来就算好了一切（`llama_tokenize` 的真实 nPrompt、
+             * `tPrefill0/tPrefill1` 的真实 prefillMs、decode 循环的真实计数），
+             * v1.8.0-exp2 把它们存进 `LlamaSession` 并通过 `nativeLastPerf()` 返回。
+             * 这里直接读，**一个估算都不用**。
              *
-             * 【为什么测不出来】
-             * 首字时长（ttft）里混了四段：
-             *   ① JNI 字符串转换  ② llama_tokenize  ③ 模型 prompt 前向（真 prefill）
-             *   ④ 首个 token 采样
-             * 只有 ③ 是 prefill。要在 Kotlin 侧区分，必须有 native 内部的计时点。
-             * `llama_jni.cpp:270` 附近**已经写好了** `tPrefill0/tPrefill1` 和
-             * `LOGI("prefill n=%d %.0fms %.1f tok/s")`，但当前 `.so` 是早期预编译产物，
-             * 那段代码**没有编进去**（`strings` 验证：`prefill n=%d` 在两个 .so 里都不存在）。
-             * → 要拿到真值必须改 JNI 签名 + 重编 native，列为 v1.8.0-exp2。
-             *
-             * 【本版真正修好的是什么】
-             * `promptTokens` 从「一刀切除以 2.5」改成 CJK 感知估算
-             * （见 [TextChunker.estimateTokens]），
-             * 所以 **prefill 速度（tok/s）这个数字本身变准了** —— 这才是用户看到的那项。
+             * 【容错】
+             * 如果加载的是旧 .so（返回全 0 数组），回退到 exp1 的估算逻辑，
+             * 保证 App 不会因为缺数据而崩溃或显示 0。
              */
-            val prefillSec = ttftSec
+            val np = runCatching { LlamaJni.nativeLastPerf(h) }.getOrNull()
+            val realPromptTokens = np?.getOrNull(0)?.toInt() ?: 0
+            val realPrefillMs = np?.getOrNull(1) ?: 0L
+            val realDecodeTokens = np?.getOrNull(2)?.toInt() ?: 0
+            val realDecodeMs = np?.getOrNull(3) ?: 0L
+
+            val hasNativePerf = realPromptTokens > 0 && realPrefillMs > 0
+
+            val finalPromptTokens = if (hasNativePerf) realPromptTokens else promptTokensEst
+            val prefillSec = if (hasNativePerf) {
+                realPrefillMs / 1000.0
+            } else {
+                ttftSec   // 无 native 数据 → 无法分离，如实等于 ttft
+            }
+            val prefillTokPerSec = if (prefillSec > 0.0) {
+                finalPromptTokens / prefillSec
+            } else 0.0
+
+            /**
+             * decode 也优先用 native 真实值。
+             *
+             * 差别：Kotlin 侧的 `decodeTokens` 数的是 **UTF-8 片段回调次数**
+             * （一个汉字可能分 2~3 次送出），native 数的是 **llama 真实 token**。
+             * 后者才是 tok/s 的正确分子。
+             */
+            val finalDecodeTokens = if (hasNativePerf && realDecodeTokens > 0) {
+                realDecodeTokens
+            } else {
+                decodeTokens
+            }
+            val finalDecodeSec = if (hasNativePerf && realDecodeMs > 0) {
+                realDecodeMs / 1000.0
+            } else {
+                decodeSec
+            }
+
             MtPerf(
-                promptTokens = promptTokensEst,
+                promptTokens = finalPromptTokens,
                 promptChars = promptChars,
                 timeToFirstTokenSec = ttftSec,
-                prefillTokPerSec = if (ttftSec > 0.0) {
-                    promptTokensEst / ttftSec
-                } else 0.0,
+                prefillTokPerSec = prefillTokPerSec,
                 prefillSec = prefillSec,
-                decodeSec = decodeSec,
-                decodeTokens = decodeTokens,
-                decodeTokPerSec = decodeTokens / decodeSec,
+                decodeSec = finalDecodeSec,
+                decodeTokens = finalDecodeTokens,
+                decodeTokPerSec = if (finalDecodeSec > 0.0) {
+                    finalDecodeTokens / finalDecodeSec
+                } else 0.0,
                 chunks = chunks.size,
+                /**
+                 * 标记这批数据是否来自 native 实测。
+                 * UI 层据此决定文案是「实测」还是「估算（旧 .so）」，
+                 * 避免像 exp1 那样——明明在猜却看不出在猜。
+                 */
+                fromNative = hasNativePerf,
             )
         }
-
         return Translation(
             sourceText = source,
             targetText = sb.toString().trim(),

@@ -236,6 +236,20 @@ data class MtPerf(
 
     /** 分成几块推理（每块独立清 KV cache） */
     val chunks: Int,
+
+    /**
+     * ⚡ v1.8.0-exp2 新增：这批数据是否来自 **native 实测**。
+     *
+     * - `true`  → `promptTokens` / `prefillSec` / `decodeTokens` / `decodeSec`
+     *             全部来自 native（`llama_tokenize` 的真实结果 + 真实计时），
+     *             一个估算都没有
+     * - `false` → 加载的是旧 `.so`（`nativeLastPerf` 返回全 0），
+     *             退回 exp1 的 CJK 感知估算 —— **此时数字只是近似值**
+     *
+     * UI 层必须把这个标志显示出来（例如「实测」/「估算」标签）。
+     * 教训来自 exp1：那版明明在估算，但界面上看不出来，用户以为数字是准的。
+     */
+    val fromNative: Boolean = false,
 ) {
     /**
      * 首字时长里，扣掉纯 prefill 之后的「固定开销」（秒）。
