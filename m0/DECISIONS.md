@@ -6002,3 +6002,68 @@ java -jar /root/Android/build-tools/36.0.0/lib/apksigner.jar sign \
 | GitHub 开源推送 | ⏸ 等 Token |
 | 构建产物清理（889MB） | ⏸ 等确认 |
 | 项目急救包 | 🔶 **bundle 已完成（9.6MB）；keystore 副本仍缺 —— 最紧急** |
+### 十、⚠️ D-71 勘误（2026-11-26 追加）
+
+**上一节「③ 为什么本版拿不到真实 token 数」的结论是错的，必须推翻。**
+
+当时的判断依据是：
+```
+strings liblexilens_mt_v82.so | grep 'prefill n=%d'
+→ ❌ 不存在
+```
+
+但那条命令是用 `super_admin:shell`（ADB shell）跑的，**执行环境有问题**。
+用 `super_admin:terminal`（proot Ubuntu）重跑，结果是：
+
+```
+v82 版：
+  'prefill n=%d %.0fms %.1f tok/s'       ✅ 在
+  'prompt tokens n=%d head='             ✅ 在
+  'templated prompt length=%zu'          ✅ 在
+
+base 版：
+  'prefill n=%d %.0fms %.1f tok/s'       ✅ 在
+  'prompt tokens n=%d head='             ✅ 在
+```
+
+**铁证**——真机 logcat 里用户 22:40 翻译时的实际输出：
+```
+I SnapLingoMT: templated prompt length=1466
+I SnapLingoMT: prompt tokens n=265 head=[120000,120006,934,80575,...]
+I SnapLingoMT: prefill n=265 4148ms 63.9 tok/s
+```
+
+→ **native 侧早就在算真实 nPrompt（265）和真实 prefill 耗时（4148ms），
+而且日志已经打进 logcat。**
+
+### 这对方案 B 的影响（重大）
+
+| 原以为 | 实际 |
+|---|---|
+| 需要重编 .so 才能拿到真实 token 数 | **不需要重编**，`.so` 里已有 |
+| 需要重编才能拿到真实 prefillMs | **不需要重编**，`.so` 里已有 |
+| 方案 B = 改 JNI 签名 + 重编 native（1~2 小时，高风险） | **方案 B 变成「改 JNI 返回值 + 纯 Kotlin 读」，风险大降** |
+
+唯一要动的 native 代码：**让 `nativeTranslate` 把已经算好的 `nPrompt` 和 `prefillMs`
+通过返回值/回调传给 Kotlin**（现在只是 `LOGI` 打印，Kotlin 拿不到）。
+
+两种实现路径：
+1. **改返回值**：`jstring → jobject`（返回一个含 text/nPrompt/prefillMs 的对象）
+   —— 要改 JNI 签名，Kotlin 侧 `external fun` 和调用点都要改
+2. **加一个 getter**：`nativeLastPerf(handle): LongArray`（返回 [nPrompt, prefillMsUs]）
+   —— **签名只增不改**，旧调用完全不动，风险最小 ⭐ 推荐
+
+### 教训
+
+**`super_admin:shell`（ADB）与 `super_admin:terminal`（proot）行为不一致，
+诊断 native/二进制内容时必须用 `terminal`。**
+`shell` 适合 pm/am/logcat 这类 Android 系统命令，不适合读文件内容和跑 strings。
+
+
+### 十一、待办追加（用户 2026-11-26 确认）
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+| **中→英中文指令的译文质量验证** | ⏸ 待测 | v1.8.0-exp1 把 ZH→EN 从英文指令改成中文指令（省 8 token）。用户要求**等之后再说**，因为改回去很容易（buildPrompt 一处） |
+| **正式版发布时机** | 🔒 **以用户口令为准** | 不许自动 merge dev → main。必须用户明确说“发正式版”才动 |
+
