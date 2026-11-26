@@ -360,22 +360,53 @@ build_one() {
   local njni
   njni=$(/usr/lib/llvm-18/bin/llvm-nm -D --defined-only "$so" 2>/dev/null | grep -c 'Java_io_github_programfish_lexilens_core_mt_LlamaJni_')
   echo "  JNI 导出: $njni/5 $([ "$njni" = "5" ] && echo '✅' || echo '❌')"
+
+  # ---- 16KB 段对齐自检（第一层）----
+  #
+  # Android 15+ 的部分设备用 16KB 内存页。若 PT_LOAD 的 p_align 小于 16384，
+  # 这类设备上 dlopen 可能直接失败（不是性能问题，是加载不了）。
+  #
+  # 链接时已加 -Wl,-z,max-page-size=16384，但**参数被误删/被覆盖时不会报错**，
+  # 只会静默退回 4KB。所以这里必须显式验一遍，把它变成构建失败而不是线上崩溃。
+  local aligns
+  aligns=$(readelf -lW "$so" 2>/dev/null | awk '/^  LOAD/{print $NF}' | sort -u | tr '\n' ' ')
+  if echo "$aligns" | grep -q '0x1000'; then
+    echo "  ❌ 16KB 段对齐: 发现 4KB 段（$aligns）—— 检查 -Wl,-z,max-page-size=16384 是否还在"
+    return 1
+  fi
+  echo "  16KB 段对齐: ✅（ALL LOAD p_align = $aligns）"
 }
 
 # ---------------- 执行 ----------------
+#
+# ⚠️ 每个 build_one 都必须检查返回值。
+#
+# 历史教训：build_one 里 16KB 段对齐自检失败时会 `return 1`，
+# 但这里原本是裸调用（不检查 $?），所以脚本照样打印「全部完成」并 exit 0。
+# 结果就是「自检报了 ❌，构建却显示成功」—— 这种假绿比没自检更危险。
+# 现在改成显式检查，任何一步失败就整体失败。
+BUILD_FAILED=0
 case "$ARCH_MODE" in
   baseline)
-    build_one "baseline" "armv8-a" "$JNILIBS" "$BUILD_DIR" "liblexilens_mt_base.so"
+    build_one "baseline" "armv8-a" "$JNILIBS" "$BUILD_DIR" "liblexilens_mt_base.so" || BUILD_FAILED=1
     ;;
   v82)
-    build_one "v82" "armv8.2-a+dotprod+i8mm+fp16" "$JNILIBS" "$BUILD_DIR-v82" "liblexilens_mt_v82.so"
+    build_one "v82" "armv8.2-a+dotprod+i8mm+fp16" "$JNILIBS" "$BUILD_DIR-v82" "liblexilens_mt_v82.so" || BUILD_FAILED=1
     ;;
   both)
-    build_one "baseline" "armv8-a" "$JNILIBS" "$BUILD_DIR" "liblexilens_mt_base.so"
-    build_one "v82" "armv8.2-a+dotprod+i8mm+fp16" "$JNILIBS" "$BUILD_DIR-v82" "liblexilens_mt_v82.so"
+    build_one "baseline" "armv8-a" "$JNILIBS" "$BUILD_DIR" "liblexilens_mt_base.so" || BUILD_FAILED=1
+    build_one "v82" "armv8.2-a+dotprod+i8mm+fp16" "$JNILIBS" "$BUILD_DIR-v82" "liblexilens_mt_v82.so" || BUILD_FAILED=1
     ;;
   *) fail "未知 --arch: $ARCH_MODE（可用 baseline / v82 / both）" ;;
 esac
+
+if [ "$BUILD_FAILED" -ne 0 ]; then
+  echo ""
+  echo "════════════════════════════════════════════════"
+  echo "❌ 构建或校验失败（见上方 ❌ 行）"
+  echo "════════════════════════════════════════════════"
+  exit 1
+fi
 
 echo ""
 echo "════════════════════════════════════════════════"

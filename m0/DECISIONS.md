@@ -6305,4 +6305,232 @@ proot 的 `/tmp` 与 Android shell 的 `/tmp` 是**两个目录**。必须先在
 | H6 兼容模式 / H7 性能模式 / H1 prefill 提速 | ⏸ |
 | GitHub 开源推送 | ⏸ 等 Token |
 | 构建产物清理（889MB） | ⏸ |
-| 项目急救包（keystore 副本） | 🔶 **最紧急** |
+| 项目急救包（keystore 副本） | 🔶 **最紧急** |---
+
+## D-73 v1.8.0-exp3：16KB 兼容性收尾 + 构建护栏
+
+**日期**：2026-11-26
+**分支**：dev
+**归档**：`/sdcard/apk备份/LexiLens_v1.8.0-exp3_16KB兼容性加固.apk`
+**md5**：`c3d9f87861055cce1ba98a782df4d6dc` ｜ 40,912,675 bytes
+**装机**：`1.8.0-exp3 / 10803`，PID 21296，无崩溃
+
+### 零、先纠正 D-72 的两个错误结论
+
+#### 错误 1：说「APK 内存储对齐未完成」
+
+D-72 第四节写：
+
+> | `libc++_shared.so` | 4,384,684 | **10,156** ❌ |
+> ...全部不为 0，即第二层没做。
+
+**错的。第二层本来就是完成的。**
+
+**错在哪**：我用 `zipfile.getinfo(name).extra` 来算数据偏移。
+但那是 **Central Directory** 里的 extra 长度，而文件数据的**实际位置**
+由 **Local File Header** 的 `extra_len` 决定。两者可以不同。
+
+实测同一文件：
+
+```
+本地头 extra_len = 4158  ← AGP 的 16KB 对齐填充在这里
+CD 里 extra_len   = 0     ← 我一直读的是这个
+
+我上次算：13,627,264 + 30 + 36 + 0    = 13,627,330 → mod 16384 = 12226 ❌
+正确算：  13,627,264 + 30 + 36 + 4158 = 13,631,488 → mod 16384 = 0     ✅
+```
+
+**三个独立来源交叉验证**（防止再错一次）：
+1. `zipinfo -v`（系统工具，不依赖我的脚本）→ 本地头偏移 13,627,264
+2. 手工按 Local Header 字段算 → 数据偏移 13,631,488，mod = 0
+3. 新建的 `tools/zipalign_16k.py`（读 Local Header）→ 6 个 .so 全 mod = 0
+
+#### 错误 2：说「APK 因 16KB 对齐涨了 4.2MB」
+
+D-72 第五节坑 1 里提到 45,319,708 vs 40,912,675。
+
+**实测 `assembleDebug` 直出就是 40,894,580**，签名后 40,912,675（+18KB 签名块）。
+**不存在 45.3MB。** 当时我读的是构建中间态的旧文件。
+
+→ **16KB 对齐零体积成本。**
+
+### 一、结论：16KB 两层全部达成
+
+| 层级 | 要求 | 状态 |
+|---|---|---|
+| **第一层** ELF 段对齐 | `PT_LOAD.p_align == 0x4000` | ✅ **6/6 全部通过**（`-Wl,-z,max-page-size=16384`） |
+| **第二层** APK 存储对齐 | 文件数据偏移 `% 16384 == 0` | ✅ **6/6 全部通过**（AGP `useLegacyPackaging=false` 自动做） |
+
+**6 个 .so 逐一验证**：
+
+| .so | 段对齐 | APK 偏移 | mod 16384 |
+|---|---|---|---|
+| libandroidx.graphics.path.so | 0x4000 | 4,374,528 | 0 |
+| libc++_shared.so | 0x4000 | 4,390,912 | 0 |
+| liblexilens_mt_base.so | 0x4000 | 13,631,488 | 0 |
+| liblexilens_mt_v82.so | 0x4000 | 18,055,168 | 0 |
+| libonnxruntime.so | 0x4000 | 22,478,848 | 0 |
+| libonnxruntime4j_jni.so | 0x4000 | 40,402,944 | 0 |
+
+→ **16KB 页设备可走 mmap 快路径，4KB 设备向上兼容不受影响。**
+
+### 二、对照实验：证明 `max-page-size` 参数真的有用
+
+这个参数我差点以为是安慰剂 —— 一度「删掉参数仍得到 0x4000」，
+后来发现是 **sed 注释掉该行时把续行符 `\` 也吃掉了**，
+导致 shell 把整条链接命令截断、`.so` 根本没重新链接（用的是旧产物）。
+
+**严格对照（每次先 `rm -f *.so` 强制重链）**：
+
+| 条件 | 段对齐 | 自检输出 | 脚本退出码 |
+|---|---|---|---|
+| **有** `-Wl,-z,max-page-size=16384` | `0x4000` ✅ | `✅ 16KB 段对齐` | `0` |
+| **删掉** 该参数 | `0x1000` ❌ | `❌ 发现 4KB 段` | **`1`** |
+
+**参数有效，自检有效。**
+
+### 三、新增构建护栏（本版主要产出）
+
+#### 护栏 1：`build_native.sh` 段对齐自检
+
+链接完成后自动 `readelf` 检查：
+
+```bash
+aligns=$(readelf -lW "$so" | awk '/^  LOAD/{print $NF}' | sort -u)
+if echo "$aligns" | grep -q '0x1000'; then
+  echo "  ❌ 16KB 段对齐: 发现 4KB 段（$aligns）"
+  return 1
+fi
+echo "  16KB 段对齐: ✅（ALL LOAD p_align = $aligns）"
+```
+
+**为什么必须有**：`-Wl,-z,max-page-size=16384` 被误删时**不会报错**，
+只会静默退回 4KB。等到 16KB 设备上 `dlopen` 失败时才发现就晚了。
+
+#### 护栏 2：`build_one` 返回值真正生效
+
+**发现的隐藏 bug**：`build_one` 里明明 `return 1`，
+但 `case` 分支里是**裸调用（不检查 `$?`）**，
+所以脚本照样打印「全部完成」并 `exit 0`。
+
+**假绿比没自检更危险。** 已修：
+
+```bash
+BUILD_FAILED=0
+build_one ... || BUILD_FAILED=1
+...
+if [ "$BUILD_FAILED" -ne 0 ]; then
+  echo "❌ 构建或校验失败（见上方 ❌ 行）"
+  exit 1
+fi
+```
+
+**负向实测**：删掉参数后，脚本正确输出 `❌ 构建或校验失败` 并 `exit 1`。
+
+#### 新增工具 1：`tools/zipalign_16k.py`
+
+官方 `zipalign` 是 **x86_64 二进制**，在 aarch64 proot 环境跑不了
+（`cannot execute: required file not found` —— 缺 x86_64 动态链接器）。
+
+**但本项目其实不需要它**（AGP 已做对齐）。写这个工具的目的是**体检**：
+
+```bash
+python3 tools/zipalign_16k.py <apk> --report        # 两层一起报
+python3 tools/zipalign_16k.py <apk> --verify-only   # 只查第二层
+python3 tools/zipalign_16k.py <apk> [out.apk]       # 真正执行对齐（备用）
+```
+
+- 读 **Local File Header**（不是 CD），这是唯一正确的算法
+- 支持真正执行对齐（备将来 AGP 配置失效时兜底）
+- 内置「坑」的注释，防止以后又用 `getinfo().extra` 算错
+
+#### 新增工具 2：`tools/verify_apk.py`
+
+dex 字符串验证 + .so 清单，防「大小相同但改动没进包」。
+
+### 四、踩到的坑（3 个，都是新的）
+
+#### 坑 1：`zipfile.getinfo().extra` ≠ Local Header 的 extra
+
+见本文第零节。**这是本轮最大的错误**，导致 D-72 白写了一大段「未完成」。
+
+**规矩**：算 zip 内文件数据偏移，**必须读本地头**：
+```python
+l_extra_len = struct.unpack('<H', data[lo+28:lo+30])[0]
+data_off = lo + 30 + l_name_len + l_extra_len
+```
+不能用 `getinfo().extra`。
+
+#### 坑 2：`sed` 注释掉带续行符 `\` 的行会破坏 shell 语法
+
+```bash
+    -Wl,--build-id=sha1 \
+    -Wl,-z,max-page-size=16384 \    ← 注释掉这行
+    -Wl,-soname,$outname \
+```
+变成：
+```bash
+    -Wl,--build-id=sha1 \
+    # -Wl,-z,max-page-size=16384 \    ← `#` 让 `\` 失效
+    -Wl,-soname,$outname \            ← 变成独立命令
+```
+→ `clang++: error: linker command failed` + `-Wl,-soname...: command not found`
+
+**正确做法**：**整行删除**（`sed '/pattern/d'`），而不是注释。
+
+#### 坑 3：`build_one` 的 `return 1` 被无视（已在护栏 2 修）
+
+`set -e` 在本项目里是**禁止**的（会让终端会话卡死），
+所以每个调用点都必须显式检查 `$?`。
+
+### 五、验收清单
+
+| 项 | 结果 |
+|---|---|
+| native 编译 | ✅ 5/5 JNI 导出，sdot 235（v82） |
+| **16KB 段对齐（第一层）** | ✅ **6/6 通过**，构建时自动自检 |
+| **16KB 存储对齐（第二层）** | ✅ **6/6 通过** |
+| 单元测试 | ✅ 143 全绿 |
+| 编译 APK | ✅ BUILD SUCCESSFUL |
+| 签名 | ✅ `CN=Lexilens, O=programfish` |
+| adaptive icon | ✅ `mipmap-anydpi-v26/ic_launcher.xml` 548B |
+| **dex 字符串验证** | ✅ `1.8.0-exp2`→0 次，`1.8.0-exp3`→1 次（改动确实进包） |
+| 装机 | ✅ `1.8.0-exp3 / 10803` |
+| 真机运行 | ✅ PID 21296，无 FATAL，无 `dlopen`/对齐错误 |
+| 本机页面大小 | 4096（4KB）→ **本机无法直接验证 16KB 行为，靠静态检查保证** |
+| 用户验收 | ⏳ **等实测** |
+
+### 六、⚠️ 一个诚实的限制
+
+**本机是 4096 页（4KB）设备，无法直接验证 16KB 设备上的真实行为。**
+
+现在的保证是「静态检查全过」：
+- ELF 段对齐 0x4000 → 16KB 设备 `dlopen` 不会因 `.so` 内部原因失败
+- APK 存储对齐 → 16KB 设备能走 mmap 快路径
+
+但「真机跑通」只能在 16KB 页设备（Pixel 8/9 部分机型、Android 15+ 某些新机）上验证。
+**如果将来有用户反馈 16KB 设备闪退，第一件事是让他跑 `--report` 看两层状态。**
+
+### 七、待办更新
+
+| 项 | 状态 |
+|---|---|
+| ~~16KB 对齐第一层~~ | ✅ **完成**（exp2） |
+| ~~16KB 对齐第二层~~ | ✅ **完成**（本来就有，是我算错） |
+| ~~16KB 构建自检~~ | ✅ **完成**（exp3） |
+| 翻译质量回归（中文指令 vs 英文指令） | 🟡 待用户测 |
+| keystore 备份 | 🔶 **最紧急**（唯一不可再生资源） |
+| 发正式版 v1.8.0 | 🟡 等用户口令 |
+| H1 prefill / H7 性能模式 / H6 兼容开关 | ⏸ **v2.0.0 之后**（用户 2026-11-26 定调） |
+| GitHub 开源推送 | ⏸ 等 Token |
+| 构建产物清理（1.1GB） | ⏸ |
+
+### 八、📌 版本路线定调（用户 2026-11-26）
+
+> **v2.0.0 之前**：把 bug 赶尽杀绝、稳定性提高、兼容性做全面。
+> **v2.0.0 开始**：大幅度增加模型速度、优化交互体验、增加新功能。
+
+→ 因此：
+- **H1/Prefill 提速、H7 性能模式** = 模型速度 → **推后到 v2.0.0**
+- **H6 兼容模式开关、16KB 对齐、各种崩溃修复** = 兼容性/稳定性 → **现在做**
+- **自适应布局、更多语向** = 新功能 → **v2.0.0 之后**
