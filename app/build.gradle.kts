@@ -51,8 +51,8 @@ android {
         applicationId = "io.github.programfish.lexilens"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10803
-        versionName = "1.8.0-exp3"
+        versionCode = 10810
+        versionName = "1.8.0"
 
         vectorDrawables { useSupportLibrary = true }
         ndk { abiFilters += listOf("arm64-v8a") }

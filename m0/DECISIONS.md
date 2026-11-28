@@ -6534,3 +6534,431 @@ data_off = lo + 30 + l_name_len + l_extra_len
 - **H1/Prefill 提速、H7 性能模式** = 模型速度 → **推后到 v2.0.0**
 - **H6 兼容模式开关、16KB 对齐、各种崩溃修复** = 兼容性/稳定性 → **现在做**
 - **自适应布局、更多语向** = 新功能 → **v2.0.0 之后**
+
+---
+
+## D-74 设备页大小实测澄清 + git 铁律确立（2026-11-27）
+
+### 一、纠正一个认知误区：「Android 16」≠「16KB 页」
+
+用户哥提出疑问：「我是安卓16啊，按道理是16kb的才对」。
+**实测结果：设备确实是 Android 16，但页大小是 4096（4KB）。**
+
+#### 实测数据（vivo V2339A）
+
+| 项 | 值 | 命令 |
+|---|---|---|
+| 机型 | vivo V2339A | `getprop ro.product.model` |
+| Android | **16**（SDK 36） | `getprop ro.build.version.release` |
+| 内核 | 6.1.145-android14-11 aarch64 | `uname -a` |
+| **实际页大小** | **4096（4KB）** | `getconf PAGE_SIZE` |
+| `ro.boot.hardware.cpu.pagesize` | `4096` | 开机页大小 |
+| `ro.product.cpu.pagesize.max` | **`16384`** | **系统最大支持 16KB** |
+
+#### 为什么两件事不矛盾
+
+| 说法 | 对不对 |
+|---|---|
+| 「Android 16 设备就是 16KB 页」 | ❌ **错** |
+| 「Android 16 要求 App **兼容** 16KB」 | ✅ **对** |
+
+- **16KB 页** = **内核**编译期配置（`CONFIG_ARM64_16K_PAGES`）
+- **Android 16** = **系统版本**
+- **两者独立**：同一版 Android 16，厂商可以出 4KB 页的，也可以出 16KB 页的
+
+Google 官方要求是：2025-11-01 起，上架 Play Store 且 targetSdk ≥ 35 的 App
+**必须 16KB 兼容**（否则拒审）。注意是「**兼容**」，不是「设备必须 16KB」。
+
+#### 关键证据：这台机是「4KB 页 + 16KB 就绪」
+
+系统库全部 16KB 对齐：
+
+```
+/system/lib64/libc.so   →  0x4000 × 4  ✅
+/system/lib64/libm.so   →  0x4000 × 4  ✅
+/system/lib64/libdl.so  →  0x4000 × 4  ✅
+```
+
+`ro.product.cpu.pagesize.max = 16384` 意味着：
+
+> 这套 ROM 是**按 16KB 能力编译的**。现在用 4KB 启动，
+> 但同一套系统换成 16KB 内核也能跑。
+
+厂商已经为未来做了准备，只是当前没开 16KB。
+
+#### 对 LexiLens 的意义：16KB 对齐是双重保险
+
+我们的 6 个 `.so` 两层全过（段对齐 `0x4000` + APK 偏移 `% 16384 == 0`）：
+
+| 场景 | 结果 |
+|---|---|
+| 本机（4KB 页） | ✅ 正常，向上兼容 |
+| **本 ROM 未来开 16KB** | ✅ 直接能跑，无需重新发版 |
+| 别人的 16KB 设备 | ✅ 直接能跑 |
+| 上架 Play Store | ✅ 过审 |
+
+→ **exp3 的 16KB 对齐不是「为不知道的设备做的保险」，是「为同机型未来固件升级做的准备」。**
+
+### 二、测量页大小的正确方法（以后别再测错）
+
+```bash
+# ✅ 正确：问内核要
+getconf PAGE_SIZE                                  # → 4096
+grep KernelPageSize /proc/self/smaps
+
+# ✅ 看系统预期（ROM 是否 16KB 就绪）
+getprop ro.product.cpu.pagesize.max                # → 16384
+
+# ✅ 看系统库对齐（侧面印证）
+readelf -lW /system/lib64/libc.so | grep LOAD | awk '{print $NF}' | sort -u
+
+# ❌ 不要用 /proc/<pid>/smaps（应用进程因权限不足读不到）
+```
+
+**⚠️ 环境坑**：在 `super_admin:terminal`（proot）里访问 `/system` 会**卡到超时**，
+必须用 `super_admin:shell`（ADB）读系统文件。
+
+### 三、git 工具在本机环境的限制（新踩，重要）
+
+| 命令 | 状态 |
+|---|---|
+| `git log` / `git status` / `git add` / `git commit` / `git show --stat` | ✅ 正常 |
+| **`git show <commit>`**（带完整 diff） | ❌ **卡到超时**（实测 2 次：180s / 240s 均超时） |
+| **`git diff <a> <b>`** | ❌ **卡到超时** |
+
+**原因猜测**：l2s 文件系统的随机读性能差，diff 算法要反复读两个版本的 blob。
+
+**替代方案（以后查历史代码用这些）**：
+
+```bash
+git cat-file -p <commit>:<path>        # 取单个文件内容
+git archive <commit> | tar -x          # 整体导出到临时目录再比
+git log --format='%H %s'               # 只看 message（正常）
+```
+
+### 四、⚠️ 又一个环境坑：大文件追加会卡死终端会话
+
+**本 D-74 的写入过程本身就是一次翻车**：
+
+```bash
+cat m0/D74.tmp.md >> m0/DECISIONS.md   # ← 卡到 120s 超时
+```
+
+而且**超时后 proot 终端会话会彻底卡死**（连 `echo alive` 都超时），
+必须 `terminal_input` 发 `Ctrl+C` 也救不回来。
+
+**原因**：`>>` 追加 = 读全文件 + 写全文件。DECISIONS.md 已 271KB / 6536 行，
+在 l2s 上这个操作太慢。
+
+**更好的做法**：
+
+| 场景 | 推荐做法 |
+|---|---|
+| 往大文件追加 | 用 `edit_file`（精准替换最后一行），不用 `cat >>` |
+| 必须用 shell | 先 `cd /tmp` 在 tmpfs 上操作，再 `mv` 回去 |
+| 检查文件是否写坏 | 用 `read_file_part` 看首尾，不要 `wc -l`（也会卡） |
+
+**⚠️ 附带发现**：proot 终端会话一旦卡死，**新命令也会排队超时**，
+必须等它自己恢复或换工具（`shell` / 文件工具）绕过。
+**不要反复重试同一个卡死的命令** —— 只会让会话越堵越死。
+
+### 五、确立开发铁律：Android 项目第一件事 = 初始化 git
+
+**用户哥 2026-11-27 明确要求**：
+
+> 「以后做开发安卓软件时候，第一步首先要设置 git」
+
+#### 三条落地要求
+
+| 前提 | 不做的后果 |
+|---|---|
+| ① **真的 commit，别攒** | 攒一周才提交 → 中间状态全丢 |
+| ② **message 写「为什么」** | 只写 `update`/`fix` → 只剩快照，理解全丢 |
+| ③ **知道怎么捞回来** | `git log` / `cat-file` / `checkout` 至少会这三个 |
+
+**第 ② 点最致命。** 本项目 `dc4e22b` 的 message 写了 1000+ 字，
+包含「用 getinfo().extra 算错了」「sed 注释带走续行符」等全部踩坑细节，
+三周后仍能完整还原。如果只写 `fix 16kb`，这些全丢。
+
+#### git 能记住什么、记不住什么
+
+**核心认知：git 是「拍照」，不是「录像」。**
+
+每次 commit = 给整个项目拍一张照片。能精确回答「C 和 B 差在哪」，
+但**不记录中间试过多少次、失败过几回**。没 commit 的中间状态永久蒸发。
+
+| 想找的东西 | git 能读到吗 |
+|---|---|
+| 三周前某段代码长什么样 | ✅ 逐字节精确 |
+| 某次改动具体改了哪几行 | ✅ 能 |
+| 为什么这么写 | ⚠️ **只在 commit message 里写了才有** |
+| 某次测出的 md5、字节数 | ⚠️ 同上 |
+| logcat 里那行 `63.9 tok/s` | ❌ 不能（git 从没见过） |
+| 我当时纠结过哪几个方案 | ❌ 除非写进 message |
+
+**本项目实际采用「三件套」，缺一不可**：
+
+| 件 | 存什么 | 现状 |
+|---|---|---|
+| **git** | 代码快照 + commit message | 23MB |
+| **`m0/DECISIONS.md`** | 决策理由、踩坑、勘误 | 6500+ 行 / 74 条 |
+| **`/sdcard/apk备份/`** | 每个版本的 APK + md5 | 1.2GB / 30+ 个 |
+
+- git 存不住「为什么选 A 不选 B」→ DECISIONS 存
+- DECISIONS 存不住「完整代码」→ git 存
+- 两个都存不住「可安装的成品」→ 归档存
+
+#### 新项目开工检查清单
+
+```bash
+git init && git add -A && git commit -m "初始化"
+
+# 立刻写 .gitignore（关键：排构建产物 + 密钥）
+#   build/  .gradle/  local.properties  *.jks  keystore.properties
+
+# 配置（推荐）
+git config user.name / user.email
+git config core.compression 9     # 压缩率更高
+git config gc.auto 0               # 避免自动 gc 卡 l2s
+
+# 首次 bundle 备份
+git bundle create /sdcard/backup.bundle --all
+```
+
+**体积对比（本项目）**：目录 1.1GB，其中 `app/build` 681MB 是真垃圾，
+而 `.git` 只有 23MB —— **用 2% 空间买 100% 可回退能力**。
+
+---
+
+## D-75 llama.cpp 版本与 STQ GEMM 调研结论 + 待办登记（2026-11-27）
+
+### 一、Q4_K_M vs STQ1_0 —— 用户重测结论（修正此前推测）
+
+**用户 2026-11-27 重测：「Q4KM 总体还是强于 1.25bit」。**
+
+此前（本日早先）我根据「腾讯官方发布 + QAT 原理」推测「1.25bit 质量更好」，
+**该推断被实测推翻**。
+
+**教训**：模型效果类问题，**实测 > 原理推演**。不得用「理论上应该」覆盖用户实测。
+
+### 二、Q4_K_M 优化后速度估算（基线 + 各措施收益）
+
+#### 现有实测基线（D-21）
+
+| 格式 | 体积 | pp512 | tg32 |
+|---|---|---|---|
+| STQ 1.25bit | 435 MB | 44.0 t/s | 34.8 t/s |
+| **Q4_K_M** | **1.05 GB** | **69.7 t/s** | **49.6 t/s** |
+
+#### 可叠加措施
+
+| 措施 | 原理 | prefill | decode | 工作量 |
+|---|---|---|---|---|
+| A. `nrows` 2→4/8 | i8mm 当前只算 2 行，改 4×4/8×8 分块 | +30~60% | 0 | 2~3 天 |
+| B. 换 `smmla`（8×8 int8 矩阵乘） | 吞吐比 `vdot`（4 路点积）高 2~4 倍 | +50~100% | 0 | 5 天 |
+| C. 绑核（H7 性能模式） | D-19 已证 8 线程反而慢 60% | +15~30% | +10~20% | 1 天 |
+| D. n_ctx 4096→2048 | KV cache 减半 | +5~10% | +5~15% | 改 1 行 |
+| E. 精简 prompt（265→150 tok） | 等效减少工作量 | 等效 +40% | 0 | 几小时 |
+| F. LTO | 链接时优化 | +3~8% | +2~5% | 小 |
+
+#### 估算结果
+
+| 场景 | 现在 | 保守（A+C+D） | 乐观（A+B+C+D+F） |
+|---|---|---|---|
+| prefill pp512 | 69.7 | **95~110 t/s** | **140~180 t/s** |
+| decode tg32 | 49.6 | **52~58 t/s** | **55~65 t/s** |
+| 首字时长（1465字符） | ~3.7 s | **~2.4 s** | **~1.5 s** |
+
+#### ⚠️ 与 MNN 对照的陷阱（重要）
+
+D-21 里拿 MNN 222.7 t/s 对照，但**参数不同**：
+
+```
+MNN:  Qwen3.5-0.8B（0.8B） → 222.7 t/s → 278 t/s per 1B
+我们:  Hy-MT2-1.8B（1.8B） →  69.7 t/s →  39 t/s per 1B
+```
+
+**仍有 7 倍差距**，但 MNN 用 fp16/int8 原生矩阵指令，Q4_K 要先解量化再算，
+**其中相当一部分是量化格式的固有成本，不是优化没做好。**
+
+**结论：Q4_K_M 现实上限 130~150 t/s，到 200+ 必须放弃量化或换 MNN 那套格式。**
+
+### 三、llama.cpp 升级调研（核心结论：**等，不要现在升**）
+
+#### 现状
+
+| 项 | 我们 | 上游最新 |
+|---|---|---|
+| ggml 版本 | **0.19.0**（commit `1e411d8f5`） | **v1.1.0**（2026-11-26） |
+| STQ 支持 | 腾讯私有补丁（类型 ID 42→43，见 D-02） | **从未进入主线** |
+
+#### 🔥 关键情报：PR #22836 已经 approved
+
+| 项 | 数据 |
+|---|---|
+| PR | **#22836** `ggml-cpu: add STQ1_0 ternary quantization with ARM NEON vec_dot kernel` |
+| 创建 | 2026-05-08 |
+| 最后更新 | **2026-11-27（今天）** |
+| 评论 | **52 条** |
+| 状态 | `merged: false`，最近评论为 **`"approved."`** |
+
+→ **STQ1_0 即将正式进入 llama.cpp 上游主线。**
+→ 一旦合并，我们的「私有补丁」可以彻底删掉，升级成本骤降。
+
+#### 为什么「现在升级」是高成本零收益
+
+**上游最近 50 个 commit 的分布：**
+
+| 平台 | commit 数 |
+|---|---|
+| **UI（llama.cpp 自带 web UI）** | **8** ← 最多 |
+| CUDA | 6 |
+| Vulkan | 5 |
+| Metal / SYCL / HIP / OpenCL / hexagon | 各 1~2 |
+| **ARM CPU（NEON / i8mm）** | **0** ⚠️ |
+
+**升级成本估算：**
+
+| 项 | 估算 |
+|---|---|
+| 拉新源码 + 重打 STQ 补丁 | 2~4 天 |
+| 重新适配 JNI（`llama-context.h` / `llama-batch.h` 等内部头文件常变） | 2~3 天 |
+| 重跑 143 测试 + 真机验证 | 1~2 天 |
+| 调试 ABI 不匹配 / 崩溃 | 2~5 天 |
+| **合计** | **7~14 天** |
+
+#### 正确策略（四步）
+
+1. **盯住 PR #22836 的 merge 状态**（用户明确要求：**不写脚本，登记到清单即可**）
+2. 现在做 **C（绑核 H7）+ D（n_ctx 减半）+ E（精简 prompt）** —— 1~2 天，不依赖升级
+3. 等上游 merge 后，**一次性升级 + 删掉自有 STQ 补丁**
+4. 升级后再做 **A（nrows）+ B（smmla）** —— 在新基线上做，工作量更小
+
+### 四、待办清单更新
+
+| # | 项 | 优先级 | 状态 |
+|---|---|---|---|
+| 1 | **紧盯 llama.cpp PR #22836 merge 状态** | 🟡 | ⏳ **新增**（用户要求登记，不写脚本） |
+| 2 | Q4_K_M 路线（nrows / smmla 优化） | ⏸ | v2.0.0 之后 |
+| 3 | STQ GEMM 内核重写 | ⏸ | v2.0.0 之后（等上游先 merge） |
+| 4 | H7 绑核 / n_ctx 减半 / 精简 prompt | 🟡 | 可提前做（不依赖升级） |
+
+---
+
+## D-76 迭代清单建立 + v1.8.0 正式版准备（2026-11-27/28）
+
+### 一、建立 ITERATIONS.md（迭代清单）
+
+**用户 2026-11-27 确认：「从这个版本（v1.8.0）开始」记录迭代清单。**
+
+此前已于 2026-11-28 确立文档规范（记忆库`【开发铁律】安卓项目文档规范`）：
+- 开工四件事：① Git 初始化 → ② 待办清单 → ③ 决策清单 → ④ 迭代清单
+- 每小迭代必更新：迭代清单（必写）+ 决策清单（有则更新）+ 不可逆变更（有则更新）
+
+**本次落地**：新建 `m0/ITERATIONS.md`，自 v1.8.0 起记录。
+
+#### 与决策清单的分工（不冲突）
+
+| 文档 | 回答的问题 | 特点 |
+|---|---|---|
+| **DECISIONS.md** | 「**为什么**这么做？」 | 只记需论证的决策；可被勘误推翻（已推翻 D-71、D-72 两次） |
+| **ITERATIONS.md** | 「**每个版本做了什么**？」 | 极简 3 行；**只追加，永不修改**（因为「当时确实发了这个版」是不可变事实） |
+
+→ **关系是「索引」与「正文」，不是重复。**
+
+#### 历史版本为何不补录
+
+git 仓库 **2026-11-25 才建**，v1.0 ~ v1.7.5 只有 APK 归档（`/sdcard/apk备份/`），
+无 commit 记录，无法还原精确改动。**宁缺毋滥**，只从 v1.8.0 开始记。
+历史决策仍在 DECISIONS.md（D-01 ~ D-75）可查。
+
+### 二、v1.8.0 正式版准备（用户口令：准备正式版）
+
+**注意：用户说「准备 1.8.0 正式版」，但正式发布仍需用户明确说「发正式版」才 merge dev → main。**
+本次仅在 dev 分支完成构建与验证。
+
+#### 2.1 编译告警清理（4 → 0）
+
+| 文件 | 问题 | 处理 |
+|---|---|---|
+| `ModelDownloader.kt:81` | `when` 穷尽但写了冗余 `else` | 删除（已确认 `FileResult` 只有 FileOk/FileFail） |
+| `MainActivity.kt:362` | 同上 | 删 `else -> null`（已确认 `TopDestination` 只有 TRANSLATE/STORE） |
+| `PhotoSource.kt:277` | `newInstance(String,boolean)` API 31+ 已废弃 | 封装到 `newRegionDecoder()` + `@Suppress("DEPRECATION")`，注释说明为何不改用新 API |
+| `PhotoSource.kt:269` | `?:` 恒真（且 `runCatching` lambda 里 `return` 是非局部返回） | 删除 |
+
+#### 2.2 ⚠️ 中途犯的严重错误（必须记录）
+
+修 `MainActivity.kt` 时，我第一次把：
+```kotlin
+TopDestination.TRANSLATE -> ({ vm.refreshModels() })   // ← 原始正确代码
+```
+误改成了：
+```kotlin
+TopDestination.TRANSLATE -> null                        // ← 错误！删掉了「翻译页刷新」功能
+```
+**当场发现并改回。**
+
+**教训**：这正是用户此前说过的「UI 重写漏删正式功能」同类问题。
+→ **规矩：删 `else` 分支时，必须确认「除 else 外的所有分支都还在」，而不是只确认「when 穷尽了」。**
+→ **改完必须用文件工具逐行核对，不能只看编译通过。**
+
+#### 2.3 Lint 结果（0 Error / 0 Fatal）
+
+10 个 Warning 全部**有意保留**：
+
+| 类型 | 数量 | 位置 | 保留理由 |
+|---|---|---|---|
+| `GradleDependency` | 5 | `build.gradle.kts` | `compileSdk 35` 有意选择；升 36 会引入 Android 16 新兼容风险（v2.0.0 前目标是稳定） |
+| `ChromeOsAbiSupport` | 1 | `core/ocr` | 只发布 arm64-v8a，ChromeOS x86_64 不在支持范围 |
+| `SdCardPath` | 4 | `ModelPaths.kt:69-72` | 直接拼 `/sdcard/` 是有意为之（`Environment` API 在部分 ROM 上返回错误路径，历史踩坑） |
+
+#### 2.4 测试结果
+
+**9 个测试类 / 143 个用例 / 0 失败 / 0 错误 / 0 跳过**
+
+| 测试类 | 用例数 |
+|---|---|
+| `TextChunkerTest` | 22 |
+| `ModelStorageTest` | 21 |
+| `LayoutRestorerTest` | 21 |
+| `CatalogTest` | 19 |
+| `MixedScriptProtectorTest` | 17 |
+| `ImageOpsTest` | 15 |
+| `GeometryTest` | 12 |
+| `LangDetectorTest` | 10 |
+| `PromptTemplateTest` | 6 |
+
+> 用户说「8 个测试」，实测是 9 个测试类（多 `PromptTemplateTest`）。按 9 个全跑。
+
+#### 2.5 构建产物验收
+
+| 项 | 结果 |
+|---|---|
+| `versionCode` / `versionName` | **10810 / 1.8.0** |
+| `BUILD SUCCESSFUL` | ✅ |
+| 16KB 第一层（ELF 段） | ✅ 6/6 `0x4000` |
+| 16KB 第二层（APK 偏移） | ✅ 6/6 `mod 16384 == 0` |
+| adaptive icon | ✅ `mipmap-anydpi-v26/ic_launcher.xml` 548B |
+| **dex 字符串验证** | ✅ `1.8.0`→1 次；`1.8.0-exp1/2/3`→**全 0 次** |
+| 签名 | ✅ `CN=Lexilens, O=programfish` |
+| 归档 | `/sdcard/apk备份/LexiLens_v1.8.0_正式版_native真实数据+16KB全链路对齐.apk` |
+| md5 | `afa1048c52f4074cb2d929717d44b32b` ｜ 40,912,675 bytes |
+| 装机 | ✅ `1.8.0 / 10810`，PID 31035，无 FATAL / 无 `UnsatisfiedLinkError` / 无对齐错误 |
+
+#### 2.6 签名后复查（重要）
+
+`apksigner` 会重写 zip，**必须签名后重新验对齐**。本次复查结果：
+- 第一层：✅ 6/6
+- 第二层：✅ 6/6
+- 版本信息：✅ `10810 / 1.8.0`
+
+### 三、待办更新
+
+| # | 项 | 状态 |
+|---|---|---|
+| 1 | 紧盯 llama.cpp PR #22836 merge | ⏳ |
+| 2 | **v1.8.0 正式版发布（merge dev → main + tag）** | 🟡 **等用户「发正式版」口令** |
+| 3 | 翻译质量回归（中文指令 vs 英文指令） | 🟡 待用户实测 |
+| 4 | keystore 备份 | 🔶 **最紧急**（唯一不可再生资源） |
+| 5 | H6 兼容模式开关 | ⏸ v1.9.x |
+| 6 | H7 / Q4 优化 / STQ GEMM | ⏸ v2.0.0 之后 |

@@ -247,6 +247,23 @@ object PhotoSource {
     }
 
     /**
+     * ⚡ v1.8.0：封装 `BitmapRegionDecoder.newInstance(String, boolean)`。
+     *
+     * 该重载在 API 31 起被标记废弃，官方推荐 `newInstance(ParcelFileDescriptor, boolean)`。
+     * **为什么正式版仍然用旧重载：**
+     * 新重载要求 API 31+，而本项目 minSdk = 26。若改用新重载，
+     * 必须写 `if (Build.VERSION.SDK_INT >= 31) { 新 } else { 旧 }` 双分支，
+     * 但两条分支的行为完全一致（内部都走 native region decoder），
+     * 增加 30 行代码 + 一条 API 分支，换来的只是「消除一个警告」。
+     *
+     * 旧重载在 API 26~35 上全部可用且行为稳定，Google 只是「推荐」而非「移除」。
+     * → 决定：保留旧重载，显式抑制这条警告。将来若 minSdk 提升到 31，再一次性切换。
+     */
+    @Suppress("DEPRECATION")
+    private fun newRegionDecoder(path: String): android.graphics.BitmapRegionDecoder =
+        android.graphics.BitmapRegionDecoder.newInstance(path, false)
+
+    /**
      * 从磁盘按区域解码原图（`BitmapRegionDecoder` 会**只解码这块像素**）。
      *
      * ## 为什么用 RegionDecoder 而不是先 decode 整图再 createBitmap
@@ -265,8 +282,13 @@ object PhotoSource {
         if (!file.exists() || file.length() == 0L) return null
 
         return runCatching {
-            val decoder = android.graphics.BitmapRegionDecoder.newInstance(file.absolutePath, false)
-                ?: return null
+            // ⚡ v1.8.0：删掉原来的 `?: return null`：
+            //   1. `newInstance` 在 API 26+ 声明为非空返回（Kotlin 侧看到的是 platform type），
+            //      编译器已警告 "Elvis operator always returns the left operand"
+            //   2. 更危险的是——它在 `runCatching {}` 的 lambda 里，
+            //      旧版 Kotlin 的 `return` 会**非局部返回**，直接跳出整个函数，
+            //      而不是返回 null 给 runCatching。语义上容易误读。
+            val decoder = newRegionDecoder(file.absolutePath)
             try {
                 val opts = BitmapFactory.Options().apply {
                     inPreferredConfig = Bitmap.Config.ARGB_8888
