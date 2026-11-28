@@ -19,9 +19,9 @@
 
 ---
 
-## v1.8.0 (2026-11-28) commit d22ba79
+## v1.8.0 (2026-11-28) commit 4f1b0b5
 
-**类型**：正式版（dev 分支已就绪，**待用户「发正式版」口令后 merge → main + tag**）
+**类型**：正式版（已 merge → main，tag `v1.8.0`）
 
 - **做了什么**：
   - Native 真实性能数据透传：新增 `nativeLastPerf()` JNI getter，App 不再用字符数估算 token，改用 `llama_tokenize` 的真实 nPrompt + 真实 prefill/decode 耗时
