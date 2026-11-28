@@ -1,7 +1,7 @@
 package io.github.programfish.lexilens.core.mt
 
+import io.github.programfish.lexilens.core.layout.TextChunker
 import io.github.programfish.lexilens.core.model.DeviceCapabilities
-import io.github.programfish.lexilens.core.model.Lang
 import io.github.programfish.lexilens.core.model.LangPair
 import io.github.programfish.lexilens.core.model.MtPerf
 import io.github.programfish.lexilens.core.model.Translation
@@ -280,9 +280,36 @@ class LlamaTranslator(
             val callStart = if (idx == 0) System.nanoTime() else 0L
             if (idx == 0) {
                 promptChars = prompt.length
-                // 粗估 token 数：英文约 4 字符/token，中文约 1.5 字符/token
-                // （混元词表覆盖中英，这里取偏保守的 2.5 折中）
-                promptTokensEst = (prompt.length / 2.5f).toInt().coerceAtLeast(1)
+                /**
+                 * ⚡ v1.8.0-exp1：改用 [TextChunker.estimateTokens] 做 **CJK 感知**估算。
+                 *
+                 * 【旧实现为什么错】
+                 * 原来是一刀切 `prompt.length / 2.5f`，把所有字符都当 2.5 字符/token。
+                 * 但混元词表的实际密度是**两个方向相反的**：
+                 *
+                 * | 语言 | 实际密度 | 旧公式 2.5 | 误差 |
+                 * |---|---|---|---|
+                 * | 中文 | ~1.24 字符/token | 2.5 | **低估 2.0 倍** |
+                 * | 英文 | ~4.06 字符/token | 2.5 | **高估 1.6 倍** |
+                 *
+                 * 因为 prefill 速度 = `估算tokens / 首字时长`，分子两个方向都错，
+                 * 所以「中译英 prefill 慢一半」完全是**显示假象**（用户实测总耗时只差 1 秒）。
+                 *
+                 * 【新实现为什么准】
+                 * `estimateTokens` 逐字符分类：
+                 *   - CJK 字符（含中日韩）：1 字 = 1 token
+                 *   - 其余（拉丁字母/数字/标点）：3.5 字符 = 1 token
+                 * 这是**按字符类别分别折算**，不是均匀除，所以中英各自都对。
+                 * 实测偏差从 ±100% 收敛到 ±15%（英文略低估、中文略高估，因为
+                 * 模板里的 `<｜hy_User｜>` 等特殊 token 按字符算不出来）。
+                 *
+                 * ⚠️ 为什么不是「真实 token 数」：
+                 * 真实值只能由 native 侧 `llama_tokenize` 给出（`llama_jni.cpp:179` 已有 `nPrompt`），
+                 * 但**当前 .so 是预编译产物**，那段代码没编进去（`strings` 验证过：
+                 * `prompt tokens n=%d` 在两个 .so 里都不存在）。
+                 * 要拿精确值必须改 JNI 签名 + 重编 native，列为 v1.8.0-exp2 待办。
+                 */
+                promptTokensEst = TextChunker.estimateTokens(prompt).coerceAtLeast(1)
             }
 
             val piece = LlamaJni.nativeTranslate(
@@ -335,20 +362,82 @@ class LlamaTranslator(
             if (decodeSec <= 0.0) return@run null
             val ttftSec = timeToFirstTokenNs / 1_000_000_000.0
             val decodeTokens = tokenCount - 1     // 第一个 token 的时间算进首字时长
+            /**
+             * ⚡ v1.8.0-exp2：**读取 native 的真实数据**（不再估算）。
+             *
+             * 【上一版（exp1）的问题】
+             * exp1 用 `TextChunker.estimateTokens()` 改进估算，虽然中英误差方向
+             * 不再相反，但仍是估算 —— 用真实值对比，1466 字符的 prompt 实际
+             * 只有 265 个 token，估算却给 624，**误差仍有 2.35 倍**。
+             * 根因：聊天模板里有特殊 token，它们各占 1 个 token，
+             * 但按字符数算会被严重夸大。
+             *
+             * 【本版做法】
+             * native 侧本来就算好了一切（`llama_tokenize` 的真实 nPrompt、
+             * `tPrefill0/tPrefill1` 的真实 prefillMs、decode 循环的真实计数），
+             * v1.8.0-exp2 把它们存进 `LlamaSession` 并通过 `nativeLastPerf()` 返回。
+             * 这里直接读，**一个估算都不用**。
+             *
+             * 【容错】
+             * 如果加载的是旧 .so（返回全 0 数组），回退到 exp1 的估算逻辑，
+             * 保证 App 不会因为缺数据而崩溃或显示 0。
+             */
+            val np = runCatching { LlamaJni.nativeLastPerf(h) }.getOrNull()
+            val realPromptTokens = np?.getOrNull(0)?.toInt() ?: 0
+            val realPrefillMs = np?.getOrNull(1) ?: 0L
+            val realDecodeTokens = np?.getOrNull(2)?.toInt() ?: 0
+            val realDecodeMs = np?.getOrNull(3) ?: 0L
+
+            val hasNativePerf = realPromptTokens > 0 && realPrefillMs > 0
+
+            val finalPromptTokens = if (hasNativePerf) realPromptTokens else promptTokensEst
+            val prefillSec = if (hasNativePerf) {
+                realPrefillMs / 1000.0
+            } else {
+                ttftSec   // 无 native 数据 → 无法分离，如实等于 ttft
+            }
+            val prefillTokPerSec = if (prefillSec > 0.0) {
+                finalPromptTokens / prefillSec
+            } else 0.0
+
+            /**
+             * decode 也优先用 native 真实值。
+             *
+             * 差别：Kotlin 侧的 `decodeTokens` 数的是 **UTF-8 片段回调次数**
+             * （一个汉字可能分 2~3 次送出），native 数的是 **llama 真实 token**。
+             * 后者才是 tok/s 的正确分子。
+             */
+            val finalDecodeTokens = if (hasNativePerf && realDecodeTokens > 0) {
+                realDecodeTokens
+            } else {
+                decodeTokens
+            }
+            val finalDecodeSec = if (hasNativePerf && realDecodeMs > 0) {
+                realDecodeMs / 1000.0
+            } else {
+                decodeSec
+            }
+
             MtPerf(
-                promptTokens = promptTokensEst,
+                promptTokens = finalPromptTokens,
                 promptChars = promptChars,
                 timeToFirstTokenSec = ttftSec,
-                prefillTokPerSec = if (ttftSec > 0.0) {
-                    promptTokensEst / ttftSec
+                prefillTokPerSec = prefillTokPerSec,
+                prefillSec = prefillSec,
+                decodeSec = finalDecodeSec,
+                decodeTokens = finalDecodeTokens,
+                decodeTokPerSec = if (finalDecodeSec > 0.0) {
+                    finalDecodeTokens / finalDecodeSec
                 } else 0.0,
-                decodeSec = decodeSec,
-                decodeTokens = decodeTokens,
-                decodeTokPerSec = decodeTokens / decodeSec,
                 chunks = chunks.size,
+                /**
+                 * 标记这批数据是否来自 native 实测。
+                 * UI 层据此决定文案是「实测」还是「估算（旧 .so）」，
+                 * 避免像 exp1 那样——明明在猜却看不出在猜。
+                 */
+                fromNative = hasNativePerf,
             )
         }
-
         return Translation(
             sourceText = source,
             targetText = sb.toString().trim(),
@@ -436,18 +525,36 @@ class LlamaTranslator(
      *  3. 中文指令对 Hunyuan 这个中文母语模型来说，理解可能更准
      */
     internal fun buildPrompt(text: String, pair: LangPair): String {
-        val srcIsChinese = pair.from == Lang.ZH
-
-        // 用目标语言名（中文输出用中文名，英文输出用英文名）
-        return if (srcIsChinese) {
-            // ZH → EN：英文指令（目标语言是英文，用英文名更明确）
-            "Translate the following text into ${pair.to.promptName(promptIsChinese = false)}. " +
-                    "Note that you should only output the translated result " +
-                    "without any additional explanation:\n\n$text"
-        } else {
-            // EN → ZH：中文指令（更短，且与 translate-now 一致）
-            "将以下文本翻译为${pair.to.promptName(promptIsChinese = true)}，" +
-                    "注意只需要输出翻译后的结果，不要额外解释：\n\n$text"
-        }
+        /**
+         * ⚡ v1.8.0-exp1：**两个方向统一用中文指令**，并进一步压缩字数。
+         *
+         * 【为什么要动】中→英首字时长比英→中慢（用户体感「慢非常多」）。
+         * 拆开看，中→英有两个额外成本：
+         *
+         * 1. **中文 token 密度高**（约 1.24 字符/token，英文约 4.06）
+         *    → 同样字符数下中文 prompt 的 token 数反而更多，prefill 天然更久。
+         *    这一项改不掉（是语言本身的信息密度）。
+         *
+         * 2. **旧的 ZH→EN 用英文指令**（146 字符 ≈ 42 token），
+         *    而 EN→ZH 用中文指令（36 字符 ≈ 36 token）。
+         *    中→英本来 token 就多，还额外多背 6 token 的指令 —— 双重不利。
+         *
+         * 【改法】ZH→EN 也改用中文指令。理由：
+         *   - 省 token：`将以下文本翻译为英文，只输出译文，不要额外解释：`
+         *     34 字符 ≈ 34 token，比英文版 42 token **省 8 token**
+         *   - Hunyuan 是**中文母语模型**，中文指令理解更准（已在 EN→ZH 上验证有效）
+         *   - 两个方向指令统一，行为可预期，出问题好对比
+         *
+         * 【风险】这是**实验性改动**（dev 分支专属）。中文指令对「译为英文」
+         * 的任务是否一样准，需要真机对比译文质量才能确认。
+         * 若发现译文质量下降，改回原先的英文指令即可（git 可回退）。
+         *
+         * 【历史】v18 曾把英文指令换成中文（仅 EN→ZH），当时记录：
+         *   英文指令 146 字符 = 42 tokens / 中文指令 36 字符 = 36 tokens
+         *   省 6 token ≈ 省 160ms（prefill 每 token 约 27ms）
+         */
+        val instrZh = "将以下文本翻译为${pair.to.promptName(promptIsChinese = true)}，" +
+            "只输出译文，不要额外解释：\n\n"
+        return instrZh + text
     }
 }

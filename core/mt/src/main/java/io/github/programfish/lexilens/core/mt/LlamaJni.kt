@@ -112,6 +112,35 @@ internal object LlamaJni {
     /** 清空 KV cache（为下一次独立翻译做准备） */
     external fun nativeReset(handle: Long)
 
+    /**
+     * ⚡ v1.8.0-exp2 新增：取回上一次 [nativeTranslate] 的**真实性能数据**。
+     *
+     * ## 为什么需要它
+     *
+     * 历史上这些数据在 native 侧就算好了，但只通过 `LOGI` 打到 logcat，
+     * Kotlin 拿不到 → App 里只能显示「用字符数估算的 token」。
+     * 而字符数估算在中英两个方向**误差方向相反**（中文低估 2 倍、英文高估 1.6 倍），
+     * 造成「中译英 prefill 慢一半」的显示假象（实测总耗时只差 1 秒多）。
+     *
+     * ## 返回格式
+     *
+     * `LongArray(4)`：
+     * ```
+     * [0] nPrompt       真实 prompt token 数（来自 llama_tokenize，不是估算）
+     * [1] prefillMs     纯 prefill 耗时（毫秒）——只含模型跑 prompt 前向，
+     *                   不含 JNI 字符串转换 / tokenize / 首 token 采样
+     * [2] decodeTokens  实际生成 token 数（不含 EOG）
+     * [3] decodeMs      生成阶段耗时（毫秒）
+     * ```
+     *
+     * 若 handle 无效或从未翻译过，返回 `[0, 0, 0, 0]`（调用方据此判定「无数据」）。
+     *
+     * ⚠️ **必须紧跟在 [nativeTranslate] 返回后调用**，不能跨过一次新的
+     * `nativeTranslate` 或 `nativeReset`，否则拿到的是后一次的数据（会被覆盖）。
+     * 现有调用链都在 `jniLock` 内串行执行，天然满足。
+     */
+    external fun nativeLastPerf(handle: Long): LongArray
+
     /** 流式回调接口 —— JNI 通过反射按名查找 onToken 方法 */
     interface TokenListener {
         fun onToken(token: String)

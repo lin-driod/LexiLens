@@ -74,11 +74,13 @@ class ModelDownloader(
 
                 onLog("【${idx + 1}/${spec.files.size}】${fileSpec.targetName}（${fmt(fileSpec.size)}）")
                 val result = downloadOneFile(spec, fileSpec, idx, spec.files.size, doneBytes, totalSize, failedSources, onProgress, onLog)
-
                 if (result !is FileOk) {
+                    // ⚡ v1.8.0：去掉多余的 else 分支。
+                    // `FileResult` 只有 FileOk / FileFail 两个子类型，
+                    // 上面的 `!is FileOk` 已排除 FileOk，所以 `when` 是穷尽的。
+                    // 写 else 反而会掩盖「未来新增子类型」的编译期提醒。
                     val reason = when (result) {
                         is FileFail -> result.reason
-                        else -> "未知失败"
                     }
                     return@withContext InstallResult.Failed(
                         spec.id, reason,

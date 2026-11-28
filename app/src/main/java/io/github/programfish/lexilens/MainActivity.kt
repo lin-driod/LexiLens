@@ -358,8 +358,10 @@ private fun LexilensRoot(
         //   翻译页刷新 = 重新扫描模型文件（vm.refreshModels）
         onRefreshStore = when (tab) {
             TopDestination.STORE -> ({ storeVm.refreshCards() })
+            // ⚡ v1.8.0：删掉多余的 `else -> null`。
+            // `TopDestination` 只有 TRANSLATE / STORE 两个枚举值，两个分支都已显式列出，
+            // `when` 已穷尽。保留 else 会掩盖「将来新增 tab 时忘了处理」的编译期提醒。
             TopDestination.TRANSLATE -> ({ vm.refreshModels() })
-            else -> null
         },
     )
 }

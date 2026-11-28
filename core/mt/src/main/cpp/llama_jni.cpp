@@ -32,6 +32,24 @@ struct LlamaSession {
     llama_context * ctx = nullptr;
     const llama_vocab * vocab = nullptr;
     int nCtx = 0;
+
+    /**
+     * ⚡ v1.8.0-exp2：最近一次 nativeTranslate 的真实性能数据。
+     *
+     * 【为什么存在这里】
+     * 这些值在 nativeTranslate 内部已经算出来了（nPrompt 来自 llama_tokenize，
+     * prefillMs 来自 tPrefill0/tPrefill1），但 JNI 返回值只有译文文本。
+     * 要让 Kotlin 拿到，有两条路：
+     *   ① 改 nativeTranslate 返回值（jstring → jobject）—— 要改签名和所有调用点
+     *   ② 增加一个独立的 getter，由它读取这两个字段 —— 签名只增不改 ⭐ 本版采用
+     *
+     * 因为 llama context 不是线程安全的，所有 JNI 调用都走 Kotlin 侧的
+     * `jniLock` 串行化，所以这里直接存裸字段是安全的（读写都在同一把锁内）。
+     */
+    int32_t lastNPrompt = 0;      // 上一次 tokenize 得到的真实 prompt token 数
+    double  lastPrefillMs = 0.0;  // 上一次纯 prefill（prompt 前向）耗时，毫秒
+    int32_t lastDecodeTokens = 0; // 上一次生成阶段的 token 数
+    double  lastDecodeMs = 0.0;   // 上一次生成阶段耗时，毫秒
 };
 
 static inline LlamaSession * asSession(jlong handle) {
@@ -271,17 +289,19 @@ Java_io_github_programfish_lexilens_core_mt_LlamaJni_nativeTranslate(
         }
         // ⚡ v1.0.5：给 prefill 单独计时。
         //
-        // ⚠️【当前状态：这段代码**尚未生效**】
-        //   本项目的 liblexilens_mt.so 是**预编译产物**（放在 src/main/jniLibs/），
-        //   因为本机 aarch64 proot 环境下 AGP 的 NDK toolchain 无法执行
-        //   （见 build.gradle.kts 与 DECISIONS 的环境备忘）。
-        //   所以这里的 LOGI 不会出现在当前 APK 里 —— 只是**为将来准备的**。
+        // ⚡ v1.8.0-exp2：这段注释历史上写着「尚未生效」，**已过时**。
+        //   当时的背景：.so 是预编译产物、本机无法重编，所以计时只打印 LOGI，
+        //   Kotlin 拿不到，速度统计只能靠字符数估算（中英误差方向相反，
+        //   造成「中译英 prefill 慢一半」的显示假象）。
         //
-        //   现阶段的速度统计在 Kotlin 侧完成（见 LlamaTranslator.translateLocked
-        //   的 MtPerf：用「进入 JNI → 第一个 token 回调」的时间差反推 prefill）。
+        //   现在（v1.8.0-exp2）情况变了：
+        //     ① tools/build_native.sh 能在本机增量重编（缓存完整：171 个 llama .o）
+        //     ② 结果写入 s->lastNPrompt / s->lastPrefillMs
+        //     ③ 新增 JNI getter nativeLastPerf() 把它们取回 Kotlin
+        //   → 数据链路完整，App 显示的是 llama_tokenize 的**真实值**，不再是估算。
         //
-        //   等到能重新编译 native 时（正常 x86 开发机 / CI），这段会自动生效，
-        //   给出不含 JNI 转换开销的**精确** native 侧数字。
+        //   首字时长（ttft）原来混着四段：JNI 转换 / tokenize / 真 prefill / 首 token 采样。
+        //   现在只有第三段被单独测出来，`ttft - prefillSec` 才第一次是真数值。
         //
         // 【为什么要分开测】prefill 和 decode 的优化手段完全不同：
         //   - prefill 慢 → STQ 无 GEMM，只能逐 token 前向；靠减 prompt 长度或换量化
@@ -313,6 +333,18 @@ Java_io_github_programfish_lexilens_core_mt_LlamaJni_nativeTranslate(
             std::chrono::duration<double, std::milli>(tPrefill1 - tPrefill0).count();
         LOGI("prefill n=%d %.0fms %.1f tok/s",
              nPrompt, prefillMs, nPrompt / (prefillMs / 1000.0));
+
+        /**
+         * ⚡ v1.8.0-exp2：把真实值存进 session，供 Kotlin 通过 nativeLastPerf 读取。
+         *
+         * 之前这里只有 LOGI，数据只进 logcat，Kotlin 拿不到，
+         * 所以 App 里显示的是「用字符数估算的 token」——中英误差方向相反，
+         * 造成「中译英 prefill 慢一半」的显示假象。
+         *
+         * 现在这里存的是 **llama_tokenize 的真实结果**，不再有任何估算。
+         */
+        s->lastNPrompt = nPrompt;
+        s->lastPrefillMs = prefillMs;
     }
 
     llama_token tok = llama_sampler_sample(smpl, s->ctx, -1);
@@ -369,6 +401,9 @@ Java_io_github_programfish_lexilens_core_mt_LlamaJni_nativeTranslate(
         return 0;
     };
 
+    // ⚡ v1.8.0-exp2：decode 阶段计时起点（与 prefill 完全分开）
+    const auto tDecode0 = std::chrono::steady_clock::now();
+    int32_t nDecodeTokens = 0;   // 实际生成的 token 数（不含 EOG）
     for (int i = 0; i < maxTokens; ++i) {
         if (llama_vocab_is_eog(s->vocab, tok)) break;
 
@@ -414,6 +449,17 @@ Java_io_github_programfish_lexilens_core_mt_LlamaJni_nativeTranslate(
             break;
         }
         tok = llama_sampler_sample(smpl, s->ctx, -1);
+        ++nDecodeTokens;
+    }
+    // ⚡ v1.8.0-exp2：decode 阶段结束，存进 session
+    {
+        const auto tDecode1 = std::chrono::steady_clock::now();
+        s->lastDecodeTokens = nDecodeTokens;
+        s->lastDecodeMs =
+            std::chrono::duration<double, std::milli>(tDecode1 - tDecode0).count();
+        LOGI("decode n=%d %.0fms %.1f tok/s",
+             nDecodeTokens, s->lastDecodeMs,
+             s->lastDecodeMs > 0.0 ? nDecodeTokens / (s->lastDecodeMs / 1000.0) : 0.0);
     }
 
     // 生成结束：把残留的尾巴也送出去（可能是 EOG 前的残字，通常为空）
@@ -455,4 +501,51 @@ Java_io_github_programfish_lexilens_core_mt_LlamaJni_nativeReset(
     if (s && s->ctx) {
         llama_memory_clear(llama_get_memory(s->ctx), /*data=*/false);
     }
+}
+
+/**
+ * ⚡ v1.8.0-exp2 新增：取回上一次 nativeTranslate 的真实性能数据。
+ *
+ * ## 为什么要有这个函数
+ *
+ * prefill / decode 的计时与真实 token 数，nativeTranslate 内部**早就算好了**
+ * （nPrompt 来自 llama_tokenize，prefillMs 来自 tPrefill0/tPrefill1），
+ * 但历史上只通过 LOGI 打到 logcat —— Kotlin 拿不到，App 里只能显示
+ * 「用字符数估算的 token」，中英误差方向相反，造成「中译英 prefill 慢一半」的假象。
+ *
+ * ## 为什么不改 nativeTranslate 的返回值
+ *
+ * 改 `jstring` → `jobject` 要连带改 Kotlin 的 `external fun` 声明、所有调用点、
+ * 以及可能的 R8 混淆规则。而新增一个 getter 是**纯增量**：
+ *   - 旧签名一字不动，旧调用点一行不改
+ *   - 出问题可以单独绕过，不影响主流程
+ *
+ * ## 返回格式
+ *
+ * `long[4]`，单位统一为：
+ *   [0] nPrompt        真实 prompt token 数
+ *   [1] prefillMs      纯 prefill 耗时（毫秒）
+ *   [2] decodeTokens   实际生成 token 数
+ *   [3] decodeMs       生成阶段耗时（毫秒）
+ *
+ * 用 long[] 而不用 double[] 是为了跨 JNI 零转换开销；毫秒保留整数精度足够。
+ * 若 handle 无效或从未调用过 nativeTranslate，返回全 0 数组（Kotlin 侧据此判定「无数据」）。
+ *
+ * ⚠️ 调用时机：必须在 nativeTranslate 返回之后、下一次 nativeTranslate/reset 之前读取。
+ *    现有代码在 `jniLock` 内串行调用，天然满足。
+ */
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_io_github_programfish_lexilens_core_mt_LlamaJni_nativeLastPerf(
+        JNIEnv * env, jobject, jlong handle) {
+    jlong buf[4] = {0, 0, 0, 0};
+    auto * s = asSession(handle);
+    if (s) {
+        buf[0] = static_cast<jlong>(s->lastNPrompt);
+        buf[1] = static_cast<jlong>(s->lastPrefillMs + 0.5);   // 四舍五入到毫秒
+        buf[2] = static_cast<jlong>(s->lastDecodeTokens);
+        buf[3] = static_cast<jlong>(s->lastDecodeMs + 0.5);
+    }
+    jlongArray arr = env->NewLongArray(4);
+    if (arr) env->SetLongArrayRegion(arr, 0, 4, buf);
+    return arr;
 }

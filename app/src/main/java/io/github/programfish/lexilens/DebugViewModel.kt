@@ -1206,19 +1206,47 @@ class DebugViewModel(app: Application) : AndroidViewModel(app) {
             //   - decode 速度 = 模型生成输出的能力（决定译文"打字"的快慢）
             // 混在一行会看不清哪个指标在变差。
             result.perf?.let { p ->
+                /**
+                 * ⚡ v1.8.0-exp2：文案改为区分「实测」与「估算」。
+                 *
+                 * exp1 的教训：那版明明仍在估算，界面上看起来却像真数据，
+                 * 用户无法判断该不该信。这一版把来源**明确打出来**。
+                 *
+                 * - `p.fromNative == true`  → 数字来自 native 的 llama_tokenize + 真实计时
+                 * - `p.fromNative == false` → 加载的是旧 .so，退回估算（仅近似）
+                 */
+                val src = if (p.fromNative) "实测" else "估算"
+                val perTokMs = if (p.promptTokens > 0) {
+                    p.timeToFirstTokenSec * 1000.0 / p.promptTokens
+                } else 0.0
                 log(
                     "⚡ 首字时长 ${secOf(p.timeToFirstTokenSec)}" +
-                        "（prompt ${p.promptChars} 字符 ≈ ${p.promptTokens} tok，" +
-                        "其中固定开销 ${secOf(p.firstTokenOverheadSec)}）",
+                        "（prompt ${p.promptChars} 字符，$src ${p.promptTokens} tok，" +
+                        "平均 ${"%.2f".format(perTokMs)} ms/tok）",
                 )
+                /**
+                 * Prefill 速度。
+                 *
+                 * - 实测模式下，分子是真实 token 数、分母是纯 prefill 耗时
+                 *   → 这就是模型处理输入的**真实能力**，可与 llama.cpp 官方基准对比
+                 * - 估算模式下分母含 JNI/tokenize 开销，是**保守下界**
+                 */
                 log(
                     "⚡ Prefill 速度 ${"%.1f".format(p.prefillTokPerSec)} tok/s" +
-                        "（该阶段 ${secOf(p.timeToFirstTokenSec)}）",
+                        if (p.fromNative) {
+                            "（$src：纯 prefill 耗时 ${secOf(p.prefillSec)}）"
+                        } else {
+                            "（估算：含 JNI/tokenize 开销，为保守下界）"
+                        },
                 )
                 log(
                     "⚡ Decode 速度 ${"%.1f".format(p.decodeTokPerSec)} tok/s" +
-                        "（生成 ${p.decodeTokens} tok，耗时 ${secOf(p.decodeSec)}）",
+                        "（$src 生成 ${p.decodeTokens} tok，耗时 ${secOf(p.decodeSec)}）",
                 )
+                // 固定开销 = 首字时长 − 纯 prefill。只有实测模式才有意义
+                if (p.fromNative) {
+                    log("⚡ 固定开销 ${secOf(p.firstTokenOverheadSec)}（JNI+tokenize+首 token 采样）")
+                }
                 // 一次翻译总共花了多久 —— 把上面三段串起来看更直观
                 log("⚡ 端到端总耗时 ${sec(result.elapsedMs)}（分 ${p.chunks} 块推理）")
             } ?: log("⚡ 性能统计：本次 token 太少，无法计算速率")
