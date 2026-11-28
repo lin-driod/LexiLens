@@ -61,6 +61,10 @@ a 1.8B-parameter model in just **441 MB**.
 | Tencent Hunyuan Translate (official app) | 1.00× |
 | **LexiLens (this app)** | **~1.15× (~15% faster)** |
 
+---
+
+## ✨ Features
+
 | | |
 |---|---|
 | **🔒 Truly offline** | All inference runs on-device. Works in airplane mode; network is only used for the initial model download |
