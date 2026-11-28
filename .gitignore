@@ -21,9 +21,18 @@ local.properties
 .DS_Store
 
 # ===== ⚡ 签名凭据（绝不提交）=====
-keystore/keystore.properties
+#
+# ⚠️ v1.8.0 开源准备：原来只有 `*.jks` 和 `keystore/keystore.properties` 两条规则，
+#    漏掉了 `.jks.old` / `keystore.properties.old` 这类备份文件（后缀不是 .jks）。
+#    结果 `git status` 显示整个 keystore/ 为未跟踪，`git add -A` 会把私钥一起提交。
+#    现在改成白名单式：整个 keystore/ 默认全忽略，只有 .example 放行。
+keystore/*
+!keystore/keystore.properties.example
+!keystore/.gitkeep
 *.jks
+*.jks.*
 *.keystore
+*.keystore.*
 
 # ===== Operit / 工作区私有 =====
 .operit/

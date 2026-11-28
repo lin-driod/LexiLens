@@ -117,7 +117,7 @@ VERSIONING.md    双轨开发规范（225 行）
   2. **SELinux**：`pm install -r /sdcard/...` 被拒（`system_server` 无权读 fuse）→ 必须先 `cp` 到 `/data/local/tmp/` + `chmod 644`
 - **proot 的 `/tmp` 与 Android shell 不互通**，传 APK 必须经 `/sdcard` 中转
 - `apksigner` 包装脚本在此环境不可用 → 直接用 `java -jar /root/Android/build-tools/36.0.0/lib/apksigner.jar sign`
-- 签名参数：`--ks keystore/lexilens-release.jks --ks-pass pass:[REDACTED-OLD-PASSWORD] --ks-key-alias lexilens --key-pass pass:[REDACTED-OLD-PASSWORD]`
+- 签名参数：`--ks keystore/lexilens-release.jks --ks-pass pass:$STORE_PASS --ks-key-alias lexilens --key-pass pass:$KEY_PASS`
 - 构建产物缺 manifest，策略仍是 `assembleDebug` + 手工签名
 - **验收必检项**（图标事故教训 D-68）：
   1. `zipfile` 列 APK 的 `res/`，确认 `mipmap-anydpi-v26/ic_launcher.xml`（548B）在

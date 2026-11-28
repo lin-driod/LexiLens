@@ -1,0 +1,128 @@
+LexiLens
+Copyright 2026 programfish
+
+This product includes software developed by third parties. The following
+is a list of those components, their licenses, and where to find them.
+
+================================================================================
+1. CODE COMPONENTS (bundled / linked into the application)
+================================================================================
+
+--------------------------------------------------------------------------------
+llama.cpp
+--------------------------------------------------------------------------------
+License : MIT
+Source  : https://github.com/ggerganov/llama.cpp
+Usage   : Core LLM inference engine (ggml + llama), compiled into
+          lib/arm64-v8a/liblexilens_mt_base.so and liblexilens_mt_v82.so.
+Note    : The version in this repository includes a local patch adding the
+          STQ1_0 ternary quantization type. See core/mt/src/main/cpp/.
+
+--------------------------------------------------------------------------------
+ONNX Runtime
+--------------------------------------------------------------------------------
+License : MIT
+Source  : https://github.com/microsoft/onnxruntime
+Usage   : On-device inference for the PP-OCRv6 models.
+          Bundled as lib/arm64-v8a/libonnxruntime.so and
+          lib/arm64-v8a/libonnxruntime4j_jni.so.
+
+--------------------------------------------------------------------------------
+AndroidX / Jetpack Compose
+--------------------------------------------------------------------------------
+License : Apache License 2.0
+Source  : https://developer.android.com/jetpack
+Usage   : UI toolkit, lifecycle, navigation, data store.
+          Includes lib/arm64-v8a/libandroidx.graphics.path.so.
+
+--------------------------------------------------------------------------------
+Kotlin & Kotlin Coroutines
+--------------------------------------------------------------------------------
+License : Apache License 2.0
+Source  : https://kotlinlang.org/
+Usage   : Implementation language and async runtime.
+
+--------------------------------------------------------------------------------
+libc++ (LLVM C++ Standard Library)
+--------------------------------------------------------------------------------
+License : Apache License 2.0 with LLVM Exceptions
+Source  : https://libcxx.llvm.org/
+Usage   : C++ runtime for the native libraries.
+          Bundled as lib/arm64-v8a/libc++_shared.so.
+
+================================================================================
+2. MODELS (downloaded separately by the user — NOT distributed with this repo)
+================================================================================
+
+⚠️  IMPORTANT: The Apache-2.0 license of this repository's CODE does NOT
+    apply to the model weights listed below. Model weights are downloaded
+    by the user from their original publishers and remain subject to their
+    own licenses. Review each license before use, especially for commercial
+    purposes.
+
+--------------------------------------------------------------------------------
+PP-OCRv6 (small / tiny)
+--------------------------------------------------------------------------------
+Publisher : PaddlePaddle / Baidu
+Source    : https://github.com/PaddlePaddle/PaddleOCR
+License   : Apache License 2.0 (PaddleOCR repository)
+Note      : The OCR model weights are published by the PaddlePaddle project.
+            Please consult the upstream repository for the authoritative
+            license statement at the time you download them.
+
+--------------------------------------------------------------------------------
+Hy-MT2-1.8B (1.25bit / Q4_K_M / Q6_K / Q8_0)
+--------------------------------------------------------------------------------
+Publisher : Tencent Hunyuan
+Source    : https://huggingface.co/tencent
+License   : Tencent Hunyuan model license — consult the model card on
+            Hugging Face for the exact terms.
+Note      : These are third-party model weights. This project merely
+            downloads them at the user's request. The project does not
+            redistribute them. Commercial use may require separate
+            permission from the model publisher.
+
+================================================================================
+3. BUILD-TIME / DEVELOPMENT TOOLS (not distributed in the APK)
+================================================================================
+
+- Gradle (Apache-2.0)              https://gradle.org/
+- Android Gradle Plugin (Apache-2.0)
+- Android NDK / LLVM toolchain (Apache-2.0 with LLVM exceptions)
+
+================================================================================
+4. TRADEMARKS
+================================================================================
+
+"LexiLens" and "翎译" are project names used by the author.
+All other trademarks are the property of their respective owners.
+
+================================================================================
+5. FULL LICENSE TEXTS
+================================================================================
+
+- Apache License 2.0: see the LICENSE file in this repository, or
+  https://www.apache.org/licenses/LICENSE-2.0
+
+- MIT License (llama.cpp, ONNX Runtime): the full text is reproduced below.
+
+--------------------------------------------------------------------------------
+MIT License
+--------------------------------------------------------------------------------
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

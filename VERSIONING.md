@@ -168,7 +168,7 @@ git config gc.auto 0        # 关闭自动 gc
 **但因此必须单独备份** —— 丢了就再也无法覆盖升级同包名安装。
 
 当前密钥：`keystore/lexilens-release.jks`
-（RSA 4096 / 30 年 / 别名 `lexilens` / 密码 `[REDACTED-OLD-PASSWORD]`）
+（RSA 4096 / 30 年 / 别名 `lexilens` / 密码（见 keystore/keystore.properties，不入库））
 
 ---
 

@@ -5962,8 +5962,8 @@ pm install -r /data/local/tmp/xxx.apk   # → Success
 **正确做法**：直接调 jar
 ```bash
 java -jar /root/Android/build-tools/36.0.0/lib/apksigner.jar sign \
-  --ks keystore/lexilens-release.jks --ks-pass pass:[REDACTED-OLD-PASSWORD] \
-  --ks-key-alias lexilens --key-pass pass:[REDACTED-OLD-PASSWORD] xxx.apk
+  --ks keystore/lexilens-release.jks --ks-pass pass:$STORE_PASS \
+  --ks-key-alias lexilens --key-pass pass:$KEY_PASS xxx.apk
 ```
 
 #### 坑 4：dev 分支建自 v1.7.5 tag，缺了 main 的 D-69/D-70
@@ -6962,3 +6962,60 @@ TopDestination.TRANSLATE -> null                        // ← 错误！删掉�
 | 4 | keystore 备份 | 🔶 **最紧急**（唯一不可再生资源） |
 | 5 | H6 兼容模式开关 | ⏸ v1.9.x |
 | 6 | H7 / Q4 优化 / STQ GEMM | ⏸ v2.0.0 之后 |
+
+---
+
+## D-77 v2.0.0 新功能待办 + 开源准备启动（2026-11-28）
+
+### 一、新增待办：云端 API 可选项（用户 2026-11-28 提出）
+
+**用户原话**：「我V2.0之后要加一个可选项，可以给OCR和翻译模型导入API，就是用云端模型吧。」
+
+#### 需求拆解
+
+| 项 | 说明 |
+|---|---|
+| **定位** | **可选项**（不影响纯本地离线的主定位） |
+| **范围** | **OCR + 翻译** 都要支持 |
+| **形式** | 用户自行「导入 API」——即填入自己的 API 端点 / Key / 模型名 |
+| **排期** | **v2.0.0 之后**（与「v2.0.0 起加新功能」的路线一致） |
+
+#### 设计要点（初步，待 v2.0 细化）
+
+| 点 | 考虑 |
+|---|---|
+| **架构位置** | 需要抽象出 `OcrEngine` / `Translator` 接口的云端实现，与现有本地实现并存 |
+| **配置入口** | 设置页新增「云端模型」区块：API 地址 / Key / 模型名 / 测试连接 |
+| **隐私** | 云端模式必须**明确提示**「文本会上传到第三方」，默认关闭，需用户主动开启 |
+| **降级** | 云端失败时自动回退本地模型？还是报错让用户选？**待定** |
+| **Key 存储** | 不能用明文 SharedPreferences，需 EncryptedSharedPreferences 或 Android Keystore |
+| **合规** | README / 应用内需说明「默认纯本地，云端为可选」 |
+
+#### ⚠️ 与「纯本地离线」定位的关系
+
+**这是产品定位的重大变化**，必须在 README / 商店描述里写清楚：
+> **默认纯本地离线；云端 API 为高级用户可选项，需自行配置，默认关闭。**
+
+否则会砸掉「纯本地隐私」这个核心卖点。
+
+### 二、开源准备（用户 2026-11-28 提出：本版准备开源）
+
+**⚠️ 开源前发现的问题：签名密码明文入库**
+
+旧密码明文出现在（**已于 2026-11-28 全部清理，且旧密钥已作废**）：
+- `VERSIONING.md:171`
+- `m0/DECISIONS.md:5965-5966`
+- `m0/SUMMARY_FOR_PASTE.md:120`
+- `keystore/keystore.properties`（**未入库 ✅**）
+
+**已确认**：keystore 文件本身
+（`lexilens-release.jks`）**从未进入 git 历史** ✅
+
+**处理待定**：等用户确认「v1.7.5 是否有真实外部用户」后决定：
+- 无外部用户 → 换新 keystore（彻底，旧密钥作废）
+- 有外部用户 → 只清理文档密码，保留原 keystore
+
+### 三、开源准备清单（待细化）
+
+> 详见下一节完整清单。用户问「上次说的开源要准备什么东西」，
+> 说明此前只是零散提过，没有系统整理。本次补全。
