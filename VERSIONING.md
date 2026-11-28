@@ -211,15 +211,62 @@ git log -p --follow -- path/to/file.kt
 
 ---
 
-## 九、待办（截至 v1.7.5）
+## 九、GitHub 同步与发布规范（2026-11-28 定，v1.8.0 起生效）
 
-| 事项 | 优先级 | 说明 |
+> 仓库：https://github.com/lin-driod/LexiLens （public / Apache-2.0）
+> 远端：`origin` = `https://github.com/lin-driod/LexiLens.git`
+> 凭据：本机 `~/.git-credentials`（`git config --global credential.helper store`），已配置，**日常 push 无需再输入 token**
+
+### 9.1 三种同步场景
+
+| 场景 | 触发口令 | 执行动作 | 是否需要额外批准 |
+|---|---|---|---|
+| **日常小迭代** | 用户说「提交一下」/ 正常开发推进 | `git commit` → `git push origin dev` | ❌ 不需要（普通 commit + 推 dev） |
+| **正式版发布** | 用户说「发正式版」 | `merge dev → main` → 打 tag → `git push origin main --tags` | ✅ 已有明确口令即可 |
+| **测试版发布** | 用户说「发这个测试版」 | 打 tag（如 `v1.9.0-exp1`）→ push tag → 创建 **prerelease** Release + 上传 APK | ⚠️ **必须用户点名哪一版才发** |
+
+### 9.2 铁律：不是每一版都发 Release
+
+**用户 2026-11-28 明确：**
+> 「正式版就是每个版本都要发布到 release 里去，测试版也有一部分要发布到 Release 里，但不是全部；只有我说要发布的，才用发布。」
+
+因此：
+- **正式版（main 上的版本）**：每个都发 Release（正式 release，`prerelease=false`）
+- **测试版（dev 上的 exp 版本）**：**只有用户明确点名的那一版**才发 Release，且必须标 `prerelease=true`
+- **未被点名的测试版**：只 commit + push dev，**不发 Release、不打 tag**
+
+### 9.3 Release 三件套（每次发都必须齐）
+
+| # | 内容 | 说明 |
 |---|---|---|
-| 16KB 对齐（`.so` 内部 + APK 内） | 中 | 见 D-67；Android 16 起部分新设备强制 |
-| Prefill 速度显示修正 | 中 | 现在用 `字符/2.5` 估算，中英误差方向相反（见 D-69） |
-| 中→英 decode 优化 | 低 | 生成量是英→中的 2.3 倍（语言特性，非 bug） |
-| H6 兼容模式开关 | 低 | 设置页 |
-| H7 性能模式 | 低 | 需 native 加 `affinity_mask` |
-| H1 MT prefill 提速 | 低 | |
-| GitHub 开源推送 | 等 Token | 需要 GitHub 账号 + PAT |
-| 构建产物清理（889MB） | 低 | `app/build`、`core/*/build`、`build-native*` |
+| 1 | **APK 附件** | 从 `/sdcard/apk备份/` 取对应版本 APK，文件名规范：`LexiLens-v{版本}-arm64-v8a.apk` |
+| 2 | **Release Notes** | 至少含：技术栈、本版亮点、安装步骤（模型商店下载说明） |
+| 3 | **tag** | 指向对应 commit；正式版 tag 形如 `v1.8.0`，测试版形如 `v1.9.0-exp1` |
+
+### 9.4 每次 push 后的汇报义务
+
+必须说清四件事（用户 2026-11-28 定的 GitHub 条款）：
+1. **改了什么**（文件 / 内容）
+2. **在哪个仓库哪个分支**
+3. **新 commit SHA**
+4. **怎么撤销**（具体命令，不能只说「可以回退」）
+
+### 9.5 禁止事项（红线）
+
+| 禁止 | 原因 |
+|---|---|
+| 操作除 `lin-driod/LexiLens` 以外的任何仓库 | 项目隔离（用户名下另有 5 个无关仓库） |
+| 删除仓库 / 分支 / tag / release | 销毁性操作，必须事前获批 |
+| force push / rebase 已推送历史 | 历史改写，必须事前获批 |
+| 改仓库可见性（public ↔ private） | 必须事前获批 |
+| 把 token 写进任何仓库文件 / commit / 命令行 | 泄露即弃号 |
+| 未经点名就发 Release | 用户明确要求「只有我说要发布的才发」 |
+
+### 9.6 凭据管理
+
+- token 存于 `~/.git-credentials`（权限 600），`git config --global credential.helper store`
+- **绝不**把 token 拼进 `git remote` URL（会写进 `.git/config`）
+- 需要临时用 token 时，通过**文件读取**而非命令行参数（避免 shell 历史留痕）
+- 每次用完立即删除临时文件
+
+---
