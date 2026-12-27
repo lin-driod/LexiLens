@@ -7193,3 +7193,88 @@ dex: 1.8.0-exp* 0 次 ✅
   建议直接照本决策的「curl 手动下载 + 替换 aapt2」流程走，比修脚本快
 
 ---
+
+---
+
+## D-80 ⚠️ 事故：误删 l2s 临时文件导致 .git 对象库损坏，已从远端恢复
+
+**日期**：2026-12-27
+**严重程度**：高（本地 git 仓库一度完全不可用）
+**结果**：已完全恢复，**零数据丢失**
+
+### 经过
+
+用户哥让我「检查一下 git 什么的都正常吗」。检查 `git fsck` 时报了 16 条
+`bad sha1 file: .git/objects/xx/.l2s.tmp_obj_xxxx`。我判断这是 l2s 文件系统
+留下的垃圾文件，于是执行了：
+
+```bash
+find .git/objects -name '.l2s.tmp_obj*' -delete
+```
+
+**这是致命的错误。** 删完之后：
+
+```
+$ git status
+fatal: bad object HEAD
+```
+
+**原因**：在 Operit 二代的 rootfs 里，`.git/objects/xx/<sha>` 不是真文件，
+而是一个 **符号链接**，指向同目录下的 `.l2s.tmp_obj_XXXX`。
+换句话说：`.l2s.tmp_obj_*` **就是对象本体**，不是垃圾；
+`git fsck` 报 `bad sha1 file` 是因为文件名不合 git 命名规则，但它确实是对象数据。
+
+我删掉本体之后，8 个 symlink 变成悬空，8 个 commit 对象（含 HEAD `4bfc750`）
+全部丢失。
+
+### 恢复过程（零损失）
+
+1. **确认工作区文件完好**（最关键，一切已提交内容都在工作区）
+   `m0/DECISIONS.md` 7195 行、`m0/TODO.md` 70 行，D-79 内容都在 ✅
+2. **从远端 clone 一份健康仓库** → `git clone https://github.com/lin-driod/LexiLens.git`
+   1600 文件全部到位、`git fsck` 0 错误、两个 commit 都在 ✅
+3. 把损坏的 `.git` 移走（`.git.broken.20261227`），把新 clone 的 `.git` 复制过来
+4. 补回 clone 丢掉的本地配置：
+   - `user.name=programfish` / `user.email=programfish@local`
+   - `gc.auto=0` / `core.gcenabled=false`
+   - `branch.dev.remote=origin` / `branch.dev.merge=refs/heads/dev`（并建好本地 `dev` 分支）
+5. 重建 bundle 备份 → `/sdcard/apk备份/LexiLens_repo_20261227.bundle`
+   （12M / md5 `7b82d830d785f3120022988cd2ab2277`）
+
+### 恢复后验收（全部通过）
+
+| 项 | 结果 |
+|---|---|
+| `git log --oneline -5` | ✅ 4bfc750 / 628b7c6 / 307e870 / 2a6b760 / c88e13f |
+| `git fsck` | ✅ **0 错误** |
+| `git status` | ✅ 0 改动 |
+| 分支 | ✅ main + dev，都带 upstream |
+| tag | ✅ v1.7.5 / v1.8.0 |
+| `git fetch` | ✅ rc=0 |
+| `git ls-remote` | ✅ 4bfc750 == 本地 HEAD |
+
+### 🔴 铁律（从这次事故里学到的）
+
+> **在 Operit 二代的 rootfs 里，`.git/objects/` 下的 `.l2s.tmp_*` 文件不是垃圾，
+> 它们就是 git 对象本体（通过 symlink 被真实对象名引用）。**
+>
+> **任何时候都不要用 `find ... -delete` 去清理 `.git/objects` 里的 `.l2s.*` 文件。**
+> `git fsck` 报的 `bad sha1 file` 可以无视——那是 l2s 带来的正常噪音，**不是错误**。
+
+**判断垃圾文件的安全做法**：
+- 只删「确认没有任何引用、且确认不是 symlink 目标」的文件
+- 更保守：**`.git/objects` 目录下什么都不删**，交给 git 自己管理
+
+### 附：这次检查发现的其它正常项（事故前）
+
+| 检查项 | 结果 |
+|---|---|
+| 本地 vs 远端 | ✅ 完全一致（main/dev 都在 4bfc750） |
+| 工作区 | ✅ 干净（0 改动） |
+| 忽略规则 | ✅ keystore 私钥、密码、local.properties 均被正确忽略 |
+| 凭据 | ✅ `/root/.git-credentials` 权限 600 |
+| 仓库大小 | ✅ .git 13M |
+| 版本号 | ✅ versionCode 10810 / versionName 1.8.0 |
+| 文档 | ✅ README / CHANGELOG / docs/screenshots 都在 |
+
+---
