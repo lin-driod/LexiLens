@@ -2,7 +2,7 @@
 
 > **用途**：**唯一的待办真相源**。所有「还没做的事」都记在这里，不再散落在 DECISIONS / PLAN 各处。
 > **纪律**：完成即勾选并注明版本 / commit；跨版本长期项保留在本表，不删行。
-> **最后更新**：2026-11-28（v1.8.0 发布后整理）
+> **最后更新**：2026-12-27（Operit 二代环境重建后）
 
 ---
 
@@ -13,6 +13,9 @@
 | 1 | **终端卡死问题排查** | proot 会话在 `git diff` / 大文件读写时整个挂死。**缓解方案已发现**：Operit 终端右上角 `+` 开新窗口 = 新 proot 进程，可绕过卡死窗口（不用重启软件）。根治方案仍是工作区迁到 `/sdcard` 真文件系统。**用户 2026-11-28 要求专治，但本轮先收尾，下次开工处理** | ⏳ **待开工（下次）** |
 | 2 | **keystore 离线备份** | 已备份到 `/sdcard/keystore备份/`、`/sdcard/apk备份/keystore_紧急备份/`、`/sdcard/Download/`，4 处 MD5 全一致（`db410d7215422ba7530e124c0713714e`）。仍建议再存一份到 U 盘 / 网盘 / 邮箱 | ⏳ **待用户操作** |
 | 3 | ~~首次开源发布~~ | ✅ **已完成**：https://github.com/lin-driod/LexiLens（public / Apache-2.0 / main + dev + v1.8.0 tag + Release） | ✅ 2026-11-28 |
+| **3b** | **Operit 二代环境重建** | ✅ **已完成**（2026-12-27，D-79）：proot rootfs 重建导致 SDK/Gradle/凭据全部丢失。已用「curl 手动下载 SDK + 替换 arm64 aapt2 + `/etc/hosts` IPv6 映射」重建，构建/签名/16KB 对齐/装机全通过 | ✅ 2026-12-27 |
+| **3c** | **git 凭据重新配置** | ⚠️ `~/.git-credentials` 随 rootfs 丢失（rootfs 重建）。推 GitHub 前需重新写入 token（`chmod 600`） | ⏳ **待办** |
+| **3d** | **`/etc/hosts` IPv6 映射固化** | 当前 `dl.google.com` / `maven.google.com` 指向 IPv6 是临时手改，rootfs 再重建会丢。可写进 `setup_android_env.sh` | ⏳ 可选 |
 
 ---
 
@@ -22,7 +25,7 @@
 |---|---|---|---|
 | 4 | **H6 兼容模式开关** | 设置页「性能」区块加开关「使用兼容模式（关闭 CPU 加速）」。开 = 强制加载 `liblexilens_mt_base.so`；关 = 自动。SharedPreferences 存 `pref_force_compat`。切换后需重启 App 才生效，UI 要给提示 | PLAN.md 阶段H / v1.6.1 待办 |
 | 5 | **翻译质量回归实测** | v1.8.0 的 prompt 改动（exp1 中→英指令）是否影响译文质量，需用户实际测试确认 | ITERATIONS v1.8.0 下版入口 |
-| 6 | **16KB 真机验证** | 当前设备是 4KB 页（vivo V2339A / Android 16）。段对齐 + zip 偏移已静态验证通过，但**没有真正的 16KB 设备实测** | D-73 |
+| 6 | **16KB 真机验证** | 当前设备是 4KB 页（vivo V2339A，**已升级 Android 17**）。段对齐 + zip 偏移已静态验证通过，但**没有真正的 16KB 设备实测** | D-73 |
 | 7 | **自适应布局 / 小屏兼容** | 折叠屏、平板、小屏手机的 UI 适配 | v2.0 前兼容性范围 |
 
 ---
