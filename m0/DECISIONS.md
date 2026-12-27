@@ -7062,3 +7062,134 @@ README 中「对比腾讯混元翻译」的数据，**全部由用户哥（产�
   因为 `.jks` 丢失后无法覆盖升级同包名安装。
 
 ---
+
+---
+
+## D-79 Operit 二代环境重建（工作区迁移后 SDK/NDK/Gradle 全丢失）
+
+**日期**：2026-12-27
+**分支**：main（未提交，仅记录）
+
+### 背景
+
+项目从 Operit 一代迁到 Operit 二代。迁移后实测发现：
+
+| 项 | Operit 一代 | Operit 二代（实测） |
+|---|---|---|
+| 应用包名 | `com.ai.assistance.operit` | **`app.operit`** |
+| 工作区路径 | `/data/user/0/com.ai.assistance.operit/files/workspaces/...` | **`/data/user/0/app.operit/files/workspaces/identities/identity-.../...`** |
+| 挂载到 proot | 同上 | `/operitapp/workspaces/...`（VFS 可见） |
+| 终端工具参数 | `command` / `timeoutMs` | **`command` / `cwd` / `profileId`**（无 timeoutMs） |
+| Android shell | `super_admin:shell` | **`super_admin:terminal` + `profileId=builtin_1`** |
+| Android 版本 | Android 16 | **Android 17**（vivo V2339A，同机升级） |
+
+### 关键问题：构建环境整体丢失
+
+proot rootfs 被重建（`rootfs_c114b9f500f943579c9ca97e9a1de88a`），导致：
+
+| 项 | 状态 | 影响 |
+|---|---|---|
+| `/root/Android`（SDK） | ❌ **整个目录不存在** | 无法构建 |
+| `/root/.gradle`（依赖缓存） | ❌ 只有 339K | 需重下 1.3G |
+| `/root/.git-credentials` | ❌ **不存在** | 推送需重新配置凭据 |
+| `/root/gradle`（gradle 9.1.0） | ❌ 不存在 | wrapper 要重下 |
+
+**未丢失（已核实）**：
+- `keystore/lexilens-release.jks` + `keystore.properties` ✅（3 处备份 MD5 一致 `db410d72...`）
+- `/sdcard/apk备份/` 历史 APK 与 bundle ✅
+- 工作区文件完整，git 历史完整 ✅
+- 已装 App `1.8.0 / 10810` ✅
+
+### 额外发现：文件权限位在迁移中丢失
+
+`git status` 显示 11 个文件被修改，实际**内容零差异**，只是权限位从 `755` → `644`。
+`git checkout -- .` + `chmod +x` 已恢复，**未产生 commit**。
+
+### 重建过程中的 4 个坑（按踩到的顺序）
+
+#### 坑 1：`sdkmanager` 的 Java 进程死锁
+
+`setup_android_env.sh` 跑到 `yes | sdkmanager --licenses` 时挂死：19 个线程全部
+`futex_wait_queue`，CPU 时间不再增长。**根因：Java 网络栈 IPv4 不通**（见坑 2）。
+
+#### 坑 2：proot 内 IPv4 完全不通，IPv6 通畅
+
+| 主机 | IPv4 | IPv6 |
+|---|---|---|
+| `dl.google.com` | ❌ FAIL | ✅ 404（可连通） |
+| `api.github.com` | ✅ 200 | ❌ |
+| `mirrors.aliyun.com` | ✅ 301 | ❌ |
+| `mirrors.tuna.tsinghua.edu.cn` | ✅ 200 | ✅ 200 |
+
+**结论**：该 rootfs 的网络是「IPv4 和 IPv6 分别只有部分主机可达」的混合态。
+Java 默认先试 IPv4，`dl.google.com` 的 IPv4 不通 → 无限等待（不是快速失败）。
+
+**解法**：`/etc/hosts` 手动写 IPv6 地址：
+```
+2409:8720:4c00:59::1001 dl.google.com
+2409:8720:4c00:59::1001 maven.google.com
+```
+
+#### 坑 3：SDK 包必须用 curl 手动下载（sdkmanager 不可用）
+
+`sdkmanager` 在 IPv4 不通的环境下无法完成任何网络操作。改用 curl（IPv6）下载三个包：
+
+| 包 | URL | 大小 |
+|---|---|---|
+| platform-35 | `dl.google.com/android/repository/platform-35_r02.zip` | 62M |
+| build-tools 35.0.0 | `dl.google.com/android/repository/build-tools_r35_linux.zip` | 60M |
+| platform-tools | `dl.google.com/android/repository/platform-tools_r37.0.4-linux.zip` | 9.2M |
+
+解压后放到标准结构（`platforms/android-35`、`build-tools/35.0.0`、`platform-tools/`）。
+
+#### 坑 4：aapt2 是 x86-64 版 → AAPT2 Daemon 启动失败
+
+Gradle 下载的 `aapt2-9.0.0-14304508-linux.jar` 里是 x86-64 二进制，在 arm64 proot
+里 `Daemon startup failed`。**解法**（同 `setup_android_env.sh` 的 `replace_aapt2`）：
+
+1. `tools/aapt2/aapt2-arm64-v8a`（sha256 `e5b5ff7f...`）替换 `build-tools/35.0.0/aapt2`
+2. 替换 Gradle 缓存里解压出的 `aapt2`：
+   `/root/.gradle/caches/9.1.0/transforms/*/transformed/aapt2-9.0.0-*/aapt2`
+3. 替换 `aapt2-9.0.0-14304508-linux.jar` 内的 `aapt2`（`zip -f`）
+
+**注**：`build-tools/35.0.0/aapt`（aapt1）也是 x86-64，无法运行；但构建只依赖 aapt2，
+所以不影响（`aapt dump badging` 用不了，改由 Python 读 manifest 验证版本号）。
+
+### 最终环境（已验证可用）
+
+```bash
+export ANDROID_HOME=/root/Android
+export ANDROID_SDK_ROOT=/root/Android
+export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-arm64
+```
+
+| 项 | 版本/位置 |
+|---|---|
+| Java | OpenJDK 17.0.21.1（arm64） |
+| Gradle | 9.1.0（`/root/gradle/gradle-9.1.0/`，wrapper 缓存已就位） |
+| AGP | 9.0.0（依赖已下载 1.3G） |
+| compileSdk | 35 |
+| build-tools | 35.0.0（aapt2 已换 arm64） |
+| 设备 | vivo V2339A，**Android 17** |
+
+### 构建验证结果
+
+```
+BUILD SUCCESSFUL in 1m 30s
+APK: 40,861,808 bytes  md5 de19ca16b6957544e393a31d12da3632
+签名: f88326aab382a6e15963274a7f68f4344e161a68b2e44b4a273c730d1f550e55 ✅
+16KB 对齐: 6/6 全过 ✅
+dex: 1.8.0-exp* 0 次 ✅
+安装: pm install -r 成功，PID 29291，无崩溃 ✅
+```
+
+### 待办
+
+- ⚠️ **git 凭据丢失**：`~/.git-credentials` 不存在（rootfs 重建），推送前需重新配置
+  （token 由用户哥提供，写入后 `chmod 600`）
+- ⚠️ **`/etc/hosts` 的 IPv6 映射是临时手段**，rootfs 再次重建会丢失。可考虑写进
+  `setup_android_env.sh` 或记录在此供下次复用
+- **`setup_android_env.sh` 本身在此环境跑不通**（卡在 sdkmanager）。若下次还要重建，
+  建议直接照本决策的「curl 手动下载 + 替换 aapt2」流程走，比修脚本快
+
+---
